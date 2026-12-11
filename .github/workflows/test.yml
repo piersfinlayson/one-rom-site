@@ -75,7 +75,7 @@ jobs:
         run: cargo build --release -p airfrog-ext
 
       - name: Install the onerom CLI
-        run: cargo install onerom-cli --version 0.6.1 --locked
+        run: cargo install onerom-cli --locked
 
       - name: Install Node.js
         run: airfrog-site/ci/install-node.sh >> "${GITHUB_PATH}"
