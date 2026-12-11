@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 2026-12-11
 
+- WASM v0.6.3
 - Adds Airfrog One ROM support
 - picoflash v0.2.0
 - The slot a running One ROM records as served is marked (selected), as the record can be out of date
