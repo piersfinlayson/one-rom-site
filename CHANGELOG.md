@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Adds Airfrog One ROM support
+- picoflash v0.2.0
+- The slot a running One ROM records as served is marked (selected), as the record can be out of date
+- URL Firmware Image, Pre-built and WASM downloads time out when nothing is received for 15 s
+- One ROM Builder supports a boot slot
+- Getting Started covers wireless programming in place of SWD programming
+
 ## 2026-11-08
 
 - WASM v0.6.2

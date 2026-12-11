@@ -149,7 +149,9 @@
 // =============================================================================
 
 import { compareChips } from '/js/site/utils.js'
-import { ONEROM_WASM_URL } from '/js/site/wasm.js'
+import { fetchWithin } from '/js/site/download.js'
+import { loadWasm } from '/js/site/wasm.js'
+import { addOneRomControl, update as updateOneRomControls, useOneRom } from '/js/prog/oneRomUse.js'
 
 const ONEROM_RELEASES_MANIFEST_URL = 'https://images.onerom.org/releases.json';
 
@@ -179,8 +181,7 @@ let detectedDevice = null;
 let connectCount = 0;
 
 const wasmReady = (async function() {
-    const wasm = await import(ONEROM_WASM_URL);
-    await wasm.default();
+    const wasm = await loadWasm();
     wasmModule = wasm;
     parse_firmware = wasm.parse_firmware;
     parse_image_file = wasm.parse_image_file;
@@ -196,6 +197,101 @@ const pageSizeBox = document.getElementById('pageSizeBox');
 const connectProgramButton = document.getElementById('connectProgramButton');
 const progressBar = document.getElementById('progressBar');
 const connectProgressBar = document.getElementById('connectProgressBar');
+const wifiHost = document.getElementById('wifiHost');
+const connectOverInputs = [...document.querySelectorAll('input[name="connectOver"]'), wifiHost];
+
+// Whether Connect and every other control reach One ROM through Airfrog
+// rather than USB.
+function airfrogChosen() {
+    return document.querySelector('input[name="connectOver"]:checked').value === 'airfrog';
+}
+
+
+try {
+    wifiHost.value = localStorage.getItem('airfrogHost') ?? '';
+    if (localStorage.getItem('connectOver') === 'airfrog') {
+        document.querySelector('input[name="connectOver"][value="airfrog"]').checked = true;
+    }
+} catch (e) {
+    // Storage unavailable: the choice and host aren't remembered
+}
+wifiHost.classList.toggle('hidden', !airfrogChosen());
+document.querySelectorAll('input[name="connectOver"]').forEach(radio => radio.addEventListener('change', () => {
+    try {
+        localStorage.setItem('connectOver', airfrogChosen() ? 'airfrog' : 'usb');
+    } catch (e) {
+        // Storage unavailable: the choice isn't remembered
+    }
+    wifiHost.classList.toggle('hidden', !airfrogChosen());
+    // Choosing USB ends the connection through Airfrog. Either way the device
+    // panel describes the other connection, so it goes.
+    if (!airfrogChosen()) {
+        dfu.closeWifi();
+    }
+    hideDevice();
+    showWifiStatus(null);
+}));
+
+// The alert's prefix when connecting through Airfrog fails.
+const AIRFROG_CONNECT_FAILED = 'Failed to connect to Airfrog: ';
+
+// Alerts error after prefix, or after AIRFROG_CONNECT_FAILED where Airfrog
+// didn't connect.
+function alertStage(prefix, error) {
+    alertFailure(error.airfrogConnect ? AIRFROG_CONNECT_FAILED : prefix, error);
+}
+
+// An error whose alert is its message alone, without the control's prefix.
+function alone(text) {
+    return Object.assign(new Error(text), { alone: true });
+}
+
+function alertFailure(prefix, error) {
+    alert(error.alone ? error.message : prefix + (error.message || error));
+}
+
+// Opens Airfrog's window for the host entered, unless the connection over
+// WiFi to that host is open already. Call it from a click, before anything
+// else is awaited, as a browser opens a window only then.
+async function connectWifi() {
+    const host = wifiHost.value.trim() || wifiHost.placeholder;
+    if (dfu.isWifi() && dfu.airfrog.getHost() === host) {
+        await dfu.connect(false);
+        return;
+    }
+    if (window.AirfrogModules === undefined) {
+        throw alone("One ROM Web's Airfrog support is still loading. Retry shortly.");
+    }
+    if (!window.AirfrogModules) {
+        throw alone("One ROM Web's Airfrog support failed to load. Reload One ROM Web then retry.");
+    }
+    try {
+        localStorage.setItem('airfrogHost', host);
+    } catch (e) {
+        // Storage unavailable: the host isn't remembered
+    }
+    const connecting = dfu.connectWifi(host);
+    showWifiStatus("Continue in the Airfrog's pop-up window.");
+    try {
+        await connecting;
+    } catch (error) {
+        // Closes Airfrog's window too
+        dfu.closeWifi();
+        throw error;
+    } finally {
+        showWifiStatus(null);
+    }
+}
+
+// Connects over the connection chosen. USB always asks which device.
+async function connectDevice() {
+    if (airfrogChosen()) {
+        await connectWifi();
+    } else {
+        showWifiStatus(null);
+        await dfu.connect(true);
+    }
+}
 
 // Stop and Run each have two identical controls: one in the Device section and
 // a duplicate beside the Program button (so the user doesn't have to scroll up
@@ -211,17 +307,17 @@ const tabButtons = document.querySelectorAll('.tab-button');
 const tabInputs = document.querySelectorAll('.tab-input');
 
 // When the button is clicked
-connectProgramButton.addEventListener('click', function () {
-
-    // Start the update function (This is an async process)
-    startUpdate();
-});
+connectProgramButton.addEventListener('click', () => useOneRomClaimed(startUpdate));
 
 async function connectAndRead() {
-    // forcePicker: the Connect button is where the user chooses which device to
+    // Over USB the Connect button is where the user chooses which device to
     // talk to, so it always asks. Run and Stop must not - see rebootAndRead.
-    await dfu.connect(true);
+    await connectDevice();
     connectCount++;
+    if (dfu.isUnreachable()) {
+        await displayUnreachable();
+        return;
+    }
     await readAndReleaseDevice();
 }
 
@@ -238,6 +334,7 @@ async function connectAndRead() {
 // happens once per mode per origin; after that the reattach is silent.
 async function rebootAndRead(stopped) {
     if (!await dfu.rebootAndReconnect(stopped)) {
+        hideDevice();
         alert(stopped
             ? 'One ROM has been stopped, but cannot reconnect automatically.  Press Connect to re-connect manually.'
             : 'One ROM has been restarted, but cannot reconnect automatically.  Press Connect to re-connect manually.');
@@ -255,6 +352,62 @@ async function readAndReleaseDevice() {
     document.getElementById('connectBtn').textContent = 'Reconnect';
 }
 
+// One use of One ROM, as useOneRom(). Over Airfrog the use also holds the
+// target's claim from its first step to its end, as beginUse() describes.
+function useOneRomClaimed(operation) {
+    return useOneRom(async () => {
+        dfu.beginUse();
+        try {
+            return await operation();
+        } finally {
+            dfu.endUse();
+        }
+    });
+}
+
+// The line under the device buttons about the connection over WiFi, red when
+// error is true. null hides it.
+function showWifiStatus(text, error = false) {
+    const status = document.getElementById('wifiStatus');
+    status.textContent = text ?? '';
+    status.classList.toggle('hidden', text === null);
+    status.classList.toggle('error', error);
+}
+
+// The device summary's Connection row, for the connection in use.
+function showConnection() {
+    document.getElementById('deviceConnection').textContent = dfu.isWifi()
+        ? `Airfrog ${dfu.airfrog.getHost()}` : 'USB';
+}
+
+// Hides the device panel with the buttons that act on it.
+function hideDevice() {
+    document.getElementById('deviceSummary').classList.add('hidden');
+    document.getElementById('deviceDetails').classList.add('hidden');
+    stopButtons.forEach(btn => btn.classList.add('hidden'));
+    runButtons.forEach(btn => btn.classList.add('hidden'));
+}
+
+dfu.onWifiOpen = () => showWifiStatus(null);
+
+// A connection over WiFi closed: from Airfrog's window or Airfrog itself,
+// with error, or from this page, with null. The device panel is no longer
+// current.
+dfu.onWifiClose = (error) => {
+    showWifiStatus(error ? `Disconnected from Airfrog: ${error.message}` : null, true);
+    hideDevice();
+};
+
+// Over WiFi, Airfrog reaches neither One ROM's firmware nor its boot ROM, so
+// nothing can be read. Stop resets One ROM into its bootloader.
+async function displayUnreachable() {
+    showConnection();
+    displayUninterpretableFirmware(`✘ - ${ONEROM_NOT_RESPONDING}`);
+    await dfu.disconnect();
+    stopButtons.forEach(btn => btn.classList.remove('hidden'));
+    runButtons.forEach(btn => btn.classList.add('hidden'));
+}
+
 function updateDeviceButtons() {
     const inRunMode = dfu.isRunMode();
     const canRun = detectedDevice?.canRun ?? false;
@@ -267,28 +420,22 @@ function updateDeviceButtons() {
     stopButtons.forEach(btn => btn.classList.toggle('hidden', !isFire || !inRunMode));
     runButtons.forEach(btn => btn.classList.toggle('hidden', !isFire || inRunMode || !canRun));
 
-    updateProgramButtonForCurrentTab();
+    updateOneRomControls();
 }
 
 async function stopDevice() {
-    stopButtons.forEach(btn => btn.disabled = true);
     try {
         await rebootAndRead(true);
     } catch (error) {
-        alert('Failed to stop device: ' + (error.message || error));
-    } finally {
-        stopButtons.forEach(btn => btn.disabled = false);
+        alert('Failed to stop One ROM. ' + (error.message || error));
     }
 }
 
 async function runDevice() {
-    runButtons.forEach(btn => btn.disabled = true);
     try {
         await rebootAndRead(false);
     } catch (error) {
-        alert('Failed to run device: ' + (error.message || error));
-    } finally {
-        runButtons.forEach(btn => btn.disabled = false);
+        alert('Failed to run One ROM. ' + (error.message || error));
     }
 }
 
@@ -540,12 +687,18 @@ function flashPlanErrorMessage(error) {
     }
 }
 
+// Programming succeeded but One ROM couldn't be read after it: alerts so and
+// shows the success, then resets the button after 2 seconds.
+function programmedNotRead() {
+    setTimeout(() => alert("One ROM programmed. Failed to read One ROM after programming."), 100);
+    dfuStatusHandler('Complete!');
+    setTimeout(() => {
+        dfuStatusHandler('Program');
+    }, 2000);
+}
+
 // This function runs the update process. It is asynchronous because the operations inside take some time
 async function startUpdate() {
-
-    // Disable the button to avoid the user calling this multiple times
-    connectProgramButton.disabled = true;
-    connectBtn.disabled = true;
 
     // Hide detected device info
     document.getElementById('deviceSummary').classList.add('hidden');
@@ -553,6 +706,10 @@ async function startUpdate() {
 
     // Try to get the file and run the update sequence
     try {
+        // Airfrog's window opens only from the click, so first
+        if (airfrogChosen()) {
+            await connectWifi();
+        }
 
         // Variables to hold the firmware data and MCU variant
         let fileArr;
@@ -580,9 +737,12 @@ async function startUpdate() {
             // Fetch the firmware file from the URL
             let response;
             try {
-                response = await fetch(fileLocationBox.value);
+                response = await fetchWithin(fileLocationBox.value);
             } catch (error) {
                 console.warn('Firmware download failed:', error);
+                if (error.timedOut) {
+                    throw ("Error: Failed to download firmware file (timed out)");
+                }
                 throw ("Error: Couldn't download from this URL. The server may not allow downloads from other websites. Download the file and use the Local Firmware Image tab");
             }
 
@@ -607,7 +767,11 @@ async function startUpdate() {
             }
 
             // Get the firmware data as an array buffer
-            fileArr = await response.arrayBuffer();
+            try {
+                fileArr = await response.arrayBuffer();
+            } catch (error) {
+                throw (error.timedOut ? "Error: Failed to download firmware file (timed out)" : error);
+            }
             
         } else if (activeTab === 'file') {
             // Local File tab: Read firmware from uploaded file
@@ -684,6 +848,7 @@ async function startUpdate() {
                 // and this click's is long gone - retrieving and parsing the
                 // image happened first. The board is stopped, so a Connect will
                 // authorise the bootloader PID and the next Program is silent.
+                hideDevice();
                 throw ("Error: One ROM has been stopped, but cannot reconnect automatically.  " +
                        "Press Connect to re-connect manually, then Program again.");
             }
@@ -759,13 +924,34 @@ async function startUpdate() {
                             'cannot run while USB is attached');
             } else {
                 dfuStatusHandler('Restarting');
-                if (!await dfu.rebootAndReconnect(false)) {
+                let reconnected;
+                try {
+                    reconnected = await dfu.rebootAndReconnect(false);
+                } catch (error) {
+                    // BUSY: another client holds the target, so the restart
+                    // wasn't sent, and Program's alert gives the reason
+                    if ((error.code ?? error.cause?.code) === 'BUSY') {
+                        throw error;
+                    }
+                    // Programming succeeded. A restart that can't be confirmed
+                    // is a failed read after programming.
+                    console.log('Restart after programming failed: ' + error);
+                    try {
+                        await dfu.disconnect();
+                    } catch (e) {
+                        // Already released
+                    }
+                    programmedNotRead();
+                    return;
+                }
+                if (!reconnected) {
                     // The reboot succeeded, so the device is running: only
                     // reattaching failed, which means the running PID has not
                     // been authorised on this origin yet. Programming is not in
                     // doubt, so report it as complete - but say plainly why the
                     // device panel has not refreshed, rather than letting the
                     // reconnect below fail with something vague.
+                    hideDevice();
                     setTimeout(() => alert('One ROM has been programmed and restarted, but ' +
                         'cannot reconnect automatically.  Press Connect to re-connect manually.'), 100);
                     dfuStatusHandler('Complete!');
@@ -783,7 +969,6 @@ async function startUpdate() {
             await readAndDisplayDeviceInfo();
             await dfu.disconnect();
 
-            // Update Connect button to Reconnect
             document.getElementById('connectBtn').textContent = 'Reconnect';
 
             // Show success message, then reset after 2 seconds
@@ -793,14 +978,7 @@ async function startUpdate() {
             }, 2000);
         } catch (error) {
             console.log("Failed to auto-refresh device info: " + error);
-
-            setTimeout(() => alert("One ROM USB Programming completed, but failed to read device info"), 100);
-
-            // Show success message, then reset after 2 seconds (even on error)
-            dfuStatusHandler('Complete!');
-            setTimeout(() => {
-                dfuStatusHandler('Program');
-            }, 2000);
+            programmedNotRead();
         }
 
     }
@@ -827,12 +1005,19 @@ async function startUpdate() {
         }
 
         // Show the error as an alert
-        alert(error);
+        if (error.airfrogConnect) {
+            alertFailure(AIRFROG_CONNECT_FAILED, error);
+        } else if (error.name === 'AirfrogError' || error.cause?.name === 'AirfrogError') {
+            // As USB's failures display, without the class name of Airfrog's
+            // error or of picoflash's error wrapping it
+            alert(new Error(error.message));
+        } else {
+            alert(error.alone ? error.message : error);
+        }
     }
 
     finally {
-        updateProgramButtonForCurrentTab();
-        connectBtn.disabled = false;
+        updateOneRomControls();
     }
 }
 
@@ -1106,7 +1291,6 @@ const PrebuiltManager = {
     
     selectRomConfig(romConfig) {
         if (dfu.isRunMode()) {
-            connectProgramButton.disabled = true;
             return;
         }
 
@@ -1124,7 +1308,7 @@ const PrebuiltManager = {
             }
         }
 
-        updateProgramButtonForCurrentTab();
+        updateOneRomControls();
     },
     
     resetSelector(id) {
@@ -1144,12 +1328,16 @@ const PrebuiltManager = {
             'https://github-cors.piers.rocks/github-release/$1/$2/$3'
         );
         
-        const response = await fetch(proxyUrl);
-        if (!response.ok) {
-            throw new Error('Failed to download firmware: ' + response.status);
+        let arrayBuffer;
+        try {
+            const response = await fetchWithin(proxyUrl);
+            if (!response.ok) {
+                throw new Error('Failed to download firmware (HTTP ' + response.status + ')');
+            }
+            arrayBuffer = await response.arrayBuffer();
+        } catch (error) {
+            throw error.timedOut ? new Error('Failed to download firmware (timed out)') : error;
         }
-        
-        const arrayBuffer = await response.arrayBuffer();
         
         // Verify SHA256
         if (this.selectedArtifact.sha256) {
@@ -1520,7 +1708,7 @@ function pluginChipSet(wasm, url, bytes, type) {
 async function fetchAndVerifyPlugin(url, expectedSha) {
     const resp = await fetch(url);
     if (!resp.ok) {
-        throw new Error(`Failed to fetch plugin ${url}: ${resp.status}`);
+        throw new Error(`Failed to fetch plugin ${url} (HTTP ${resp.status})`);
     }
     const buffer = await resp.arrayBuffer();
 
@@ -2107,7 +2295,7 @@ const CustomImageManager = {
         this.builtFirmware = null;
         this.builtFrom = null;
         document.getElementById('customSaveBtn').disabled = true;
-        updateProgramButtonForCurrentTab();
+        updateOneRomControls();
     },
 
     updateBuildButton() {
@@ -2152,7 +2340,7 @@ const CustomImageManager = {
         // moves on the image is stale - neither programmable nor worth saving -
         // until it is rebuilt.
         document.getElementById('customSaveBtn').disabled = !this.hasCurrentBuild();
-        updateProgramButtonForCurrentTab();
+        updateOneRomControls();
     },
     
     async buildFirmware() {
@@ -2250,14 +2438,14 @@ const CustomImageManager = {
             
             // Enable save and program buttons
             document.getElementById('customSaveBtn').disabled = false;
-            updateProgramButtonForCurrentTab();
+            updateOneRomControls();
 
             buildBtn.textContent = 'Build Complete!';
             setTimeout(() => {
                 try {
                     buildBtn.textContent = 'Build Firmware';
                     buildBtn.disabled = false;
-                    updateProgramButtonForCurrentTab();
+                    updateOneRomControls();
                 } catch (error) {
                     console.error('Error in build button reset:', error);
                 }
@@ -2442,7 +2630,7 @@ const CustomImageManager = {
     async pluginFetchCallback(url) {
         const resp = await fetch(url);
         if (!resp.ok) {
-            throw new Error(`Failed to fetch ${url}: ${resp.status}`);
+            throw new Error(`Failed to fetch ${url} (HTTP ${resp.status})`);
         }
         return new Uint8Array(await resp.arrayBuffer());
     },
@@ -2547,7 +2735,7 @@ const CustomImageManager = {
     showPluginMessage(msg) {
         const el = document.getElementById('customPluginMessage');
         el.textContent = msg;
-        el.classList.toggle('visible', !!msg);
+        el.classList.toggle('hidden', !msg);
     },
 
     // Plugin chip_sets for the config: system first (slot 0), user second
@@ -2862,9 +3050,9 @@ const SlotBuilderManager = {
             this.render();
         });
 
-        document.getElementById('slotDetectBtn').addEventListener('click', () => this.detectDevice());
+        document.getElementById('slotDetectBtn').addEventListener('click', () => useOneRomClaimed(() => this.detectDevice()));
 
-        document.getElementById('slotLoadDeviceBtn').addEventListener('click', () => this.loadFromDevice());
+        document.getElementById('slotLoadDeviceBtn').addEventListener('click', () => useOneRomClaimed(() => this.loadFromDevice()));
         document.getElementById('slotLoadFileBtn').addEventListener('click', () =>
             document.getElementById('slotLoadFileInput').click());
         document.getElementById('slotLoadFileInput').addEventListener('change', e => this.loadFromFile(e));
@@ -2889,7 +3077,6 @@ const SlotBuilderManager = {
         // now; the finally block restores it, so the user's view doesn't jump.
         const anchorTop = btn.getBoundingClientRect().top;
 
-        btn.disabled = true;
         btn.textContent = 'Detecting...';
         try {
             // Releases the device itself (readAndReleaseDevice) - do not disconnect
@@ -2908,10 +3095,9 @@ const SlotBuilderManager = {
             // The user dismissing the device picker is not an error.
             if (error.name === 'NotFoundError') return;
             console.error('ROM Slot Builder detect error:', error);
-            alert('Failed to detect device: ' + (error.message || error));
+            alertStage('Failed to detect One ROM: ', error);
             try { await dfu.disconnect(); } catch (e) { /* already released */ }
         } finally {
-            btn.disabled = false;
             btn.textContent = original;
             // Restore the anchor: scroll by however far the button moved, so it
             // ends up back where it was on screen (0 if nothing shifted). Reading
@@ -2939,7 +3125,8 @@ const SlotBuilderManager = {
             byteOrderKey: null,
             csValues: prev ? [...prev.csValues] : ['active_low', 'active_low', 'active_low'],
             label: '',
-            standby: false
+            standby: false,
+            bootSlot: false
         };
     },
 
@@ -2967,6 +3154,13 @@ const SlotBuilderManager = {
     standbyUnsupported() {
         const version = this.version();
         return this.slots.some(s => s.standby) && !!version && !this.wasm.supports_standby(version);
+    },
+
+    // Whether a slot is the boot slot and the selected firmware doesn't support
+    // a boot slot.
+    bootSlotUnsupported() {
+        const version = this.version();
+        return this.slots.some(s => s.bootSlot) && !!version && !this.wasm.supports_boot_slot(version);
     },
 
     // " with C and D reserved" where image select pins are reserved, else "".
@@ -3337,6 +3531,8 @@ const SlotBuilderManager = {
                     <div class="sb-row-inline">
                         <label class="sb-standby"><input type="checkbox" class="sb-standby-input" ${s.standby ? 'checked' : ''}><span>Standby Mode</span></label>
                         <span class="help-text" title="With standby mode selected, One ROM doesn't serve a ROM for this slot. The image is optional.">&#9432;</span>
+                        <label class="sb-boot-slot"><input type="checkbox" class="sb-boot-slot-input" ${s.bootSlot ? 'checked' : ''}><span>Boot Slot</span></label>
+                        <span class="help-text" title="With boot slot selected, One ROM serves this slot at power on and ignores the image select jumpers.">&#9432;</span>
                     </div>
                 </div>
             </div>`;
@@ -3344,7 +3540,7 @@ const SlotBuilderManager = {
         // Wire events. Text inputs (description, load address) and the size-
         // handling dropdown update state WITHOUT a re-render, so typing keeps
         // focus. Only structural changes (type, file, format, Swap bytes,
-        // Standby Mode, CS, add/remove/move) rebuild the card list. A CS can
+        // Standby Mode, Boot Slot, CS, add/remove/move) rebuild the card list. A CS can
         // move a slot onto a reserved pin.
         el.querySelector('.sb-label-input').addEventListener('input', e => { s.label = e.target.value; this.onInputChanged(); });
         el.querySelector('.sb-rtype').addEventListener('change', e => { s.typeAlias = e.target.value; this.render(); });
@@ -3360,6 +3556,11 @@ const SlotBuilderManager = {
         const saveImage = el.querySelector('.sb-save-image');
         if (saveImage) saveImage.addEventListener('click', () => saveBytes(s.fileBytes, s.filename || `slot${i}.bin`));
         el.querySelector('.sb-standby-input').addEventListener('change', e => { s.standby = e.target.checked; this.render(); });
+        el.querySelector('.sb-boot-slot-input').addEventListener('change', e => {
+            this.slots.forEach(other => { other.bootSlot = false; });
+            s.bootSlot = e.target.checked;
+            this.render();
+        });
         el.querySelector('.sb-fmt').addEventListener('change', e => { s.fileFormat = e.target.value; this.render(); });
         el.querySelector('.sb-sh').addEventListener('change', e => { s.sizeHandling = e.target.value; this.onInputChanged(); });
         const swap = el.querySelector('.sb-swap-input');
@@ -3571,11 +3772,12 @@ const SlotBuilderManager = {
         const pluginMsg = this.getPluginValidationMessage();
         this.showPluginMessage(pluginMsg);
 
-        // Lines under Build. A reserved pin or standby mode problem disables
-        // Build. Slots the jumpers can't select leave it enabled.
+        // Lines under Build. A reserved pin, standby mode or boot slot problem
+        // disables Build. Slots the jumpers can't select leave it enabled.
         const problems = [];
         if (this.reservedUnsupported()) problems.push('Reserved pins require firmware v0.8.0 or later.');
         if (this.standbyUnsupported()) problems.push('Standby mode requires firmware v0.8.0 or later.');
+        if (this.bootSlotUnsupported()) problems.push('Boot Slot requires firmware v0.8.2 or later.');
         this.pinClashes.forEach(c => problems.push(`Slot ${c.card} uses reserved pin ${c.pin}.`));
         const warnings = [];
         const first = this.maxSlots();
@@ -3622,7 +3824,7 @@ const SlotBuilderManager = {
         // hasCurrentBuild for this tab). Without this, a fresh build enables Save
         // but leaves Program stale-disabled until the next tab switch or edit -
         // mirrors CustomImageManager.updateBuildButton.
-        updateProgramButtonForCurrentTab();
+        updateOneRomControls();
     },
 
     // ---- Config + build (reuses the shared pipeline) ------------------------
@@ -3635,6 +3837,7 @@ const SlotBuilderManager = {
     // read-back: the user's Label when given, else the real filename.
     buildConfig() {
         const chipSets = this.getPluginChipSets();
+        const plugins = chipSets.length;
         this.slotFileMap = new Map();
 
         this.slots.forEach((s, i) => {
@@ -3648,7 +3851,10 @@ const SlotBuilderManager = {
             chipSets.push(chipSet);
         });
 
-        return this.configOf(chipSets);
+        const config = this.configOf(chipSets);
+        const boot = this.slots.findIndex(s => s.bootSlot);
+        if (boot >= 0) config.boot_slot = plugins + boot;
+        return config;
     },
 
     slotChipSet(s, i) {
@@ -3802,7 +4008,7 @@ const SlotBuilderManager = {
             // hasCurrentBuild for this tab). Without this it stays stale-disabled
             // until the 2s reset timer fires updateBuildButton - mirrors
             // CustomImageManager, which refreshes it right after the build.
-            updateProgramButtonForCurrentTab();
+            updateOneRomControls();
 
             buildBtn.textContent = 'Build Complete!';
             setTimeout(() => {
@@ -3882,7 +4088,8 @@ const SlotBuilderManager = {
                 swapBytes: s.swapBytes,
                 cs: s.csValues,
                 label: s.label,
-                standby: s.standby
+                standby: s.standby,
+                bootSlot: s.bootSlot
             }))
         });
     },
@@ -3899,7 +4106,7 @@ const SlotBuilderManager = {
         this.builtFirmware = null;
         this.builtFrom = null;
         document.getElementById('slotSaveBtn').disabled = true;
-        updateProgramButtonForCurrentTab();
+        updateOneRomControls();
     },
 
     // ---- Load from a device or an image file ---------------------------------
@@ -3907,13 +4114,16 @@ const SlotBuilderManager = {
     async loadFromDevice() {
         const btn = document.getElementById('slotLoadDeviceBtn');
         const original = btn.textContent;
-        btn.disabled = true;
         btn.textContent = 'Reading...';
         let connected = false;
         try {
-            await dfu.connect(true);
+            await connectDevice();
             connected = true;
             connectCount++;
+            if (dfu.isUnreachable()) {
+                await displayUnreachable();
+                return;
+            }
             if (dfu.getDeviceType() !== 'Fire') {
                 alert('The connected device is a One ROM Ice. This tab is Fire-only.');
                 return;
@@ -3928,14 +4138,15 @@ const SlotBuilderManager = {
             // The user dismissing the device picker is not an error.
             if (error.name === 'NotFoundError') return;
             console.error('ROM Slot Builder load error:', error);
-            alert(error.firmware_too_new
-                ? this.firmwareTooNewText('The One ROM', error.firmware_too_new)
-                : 'Failed to load from the device: ' + (error.message || error));
+            if (error.firmware_too_new) {
+                alert(this.firmwareTooNewText('The One ROM', error.firmware_too_new));
+            } else {
+                alertStage('Failed to load from One ROM: ', error);
+            }
         } finally {
             if (connected) {
                 try { await dfu.disconnect(); } catch (e) { /* already released */ }
             }
-            btn.disabled = false;
             btn.textContent = original;
         }
     },
@@ -3974,6 +4185,12 @@ const SlotBuilderManager = {
             const files = load.files();
             const bytesOf = name => load.file(name);
             const problems = load.problems();
+
+            // A config can contain a ROM type in any case, for example "27c400".
+            const romTypes = compatibleRomTypesForBoard(this.wasm, board, []);
+            loaded.chip_sets.forEach(set => set.chips.forEach(chip => {
+                chip.type = romTypes.find(t => t.toLowerCase() === chip.type.toLowerCase()) || chip.type;
+            }));
 
             const state = this.stateFrom(loaded, files, bytesOf, problems);
             const unsupported = await this.unsupportedSettings(loaded, state, board, version, problems);
@@ -4018,6 +4235,7 @@ const SlotBuilderManager = {
                 return;
             }
             const slot = this.newSlot();
+            slot.bootSlot = loaded.boot_slot === index;
             state.slots.push(slot);
             if (set.type !== 'single' || unrecovered.has(index)) return;
 
@@ -4062,7 +4280,8 @@ const SlotBuilderManager = {
         const romTypes = compatibleRomTypesForBoard(this.wasm, board, []);
         const built = {
             reserved_pins: (loaded.reserved_pins || []).filter(p => reservable.includes(p)),
-            rom_sets: state.slots.map((s, i) => s.typeAlias ? this.slotChipSet(s, i) : null)
+            rom_sets: state.slots.map((s, i) => s.typeAlias ? this.slotChipSet(s, i) : null),
+            boot_slot: state.slots.some(s => s.bootSlot) ? loaded.boot_slot : undefined
         };
 
         Object.keys(loaded)
@@ -4141,7 +4360,7 @@ const SlotBuilderManager = {
 
     async pluginFetchCallback(url) {
         const resp = await fetch(url);
-        if (!resp.ok) throw new Error(`Failed to fetch ${url}: ${resp.status}`);
+        if (!resp.ok) throw new Error(`Failed to fetch ${url} (HTTP ${resp.status})`);
         return new Uint8Array(await resp.arrayBuffer());
     },
 
@@ -4275,22 +4494,23 @@ function isPrebuiltTabReady() {
     return PrebuiltManager.selectedArtifact !== null;
 }
 
-function updateProgramButtonForCurrentTab() {
-    // Run mode is no longer a bar to programming: startUpdate stops the device
-    // itself, and restarts it afterwards if asked.
+// Whether the active tab has what Program needs. Run mode is no longer a bar
+// to programming: startUpdate stops the device itself, and restarts it
+// afterwards if asked.
+function programTabReady() {
     const activeTab = document.querySelector('.tab-button.active').getAttribute('data-tab');
-    
     if (activeTab === 'url') {
-        connectProgramButton.disabled = !isUrlTabReady();
+        return isUrlTabReady();
     } else if (activeTab === 'file') {
-        connectProgramButton.disabled = !isFileTabReady();
+        return isFileTabReady();
     } else if (activeTab === 'prebuilt') {
-        connectProgramButton.disabled = !isPrebuiltTabReady();
+        return isPrebuiltTabReady();
     } else if (activeTab === 'custom') {
-        connectProgramButton.disabled = !CustomImageManager.hasCurrentBuild();
+        return CustomImageManager.hasCurrentBuild();
     } else if (activeTab === 'builder') {
-        connectProgramButton.disabled = !SlotBuilderManager.hasCurrentBuild();
+        return SlotBuilderManager.hasCurrentBuild();
     }
+    return false;
 }
 
 // Add event listeners for pre-built selectors
@@ -4298,7 +4518,7 @@ document.getElementById('modelSelect')?.addEventListener('change', function() {
     if (this.value) {
         PrebuiltManager.filterByModel(this.value);
     }
-    updateProgramButtonForCurrentTab();
+    updateOneRomControls();
 });
 
 document.getElementById('hwRevSelect')?.addEventListener('change', function() {
@@ -4313,7 +4533,7 @@ document.getElementById('hwRevSelect')?.addEventListener('change', function() {
             mcuSelect.dispatchEvent(new Event('change'));
         }
     }
-    updateProgramButtonForCurrentTab();
+    updateOneRomControls();
 });
 
 document.getElementById('mcuSelectPrebuilt')?.addEventListener('change', function() {
@@ -4322,7 +4542,7 @@ document.getElementById('mcuSelectPrebuilt')?.addEventListener('change', functio
     if (this.value && model && hwRev) {
         PrebuiltManager.filterByMcu(model, hwRev, this.value);
     }
-    updateProgramButtonForCurrentTab();
+    updateOneRomControls();
 });
 
 document.getElementById('versionSelect')?.addEventListener('change', function() {
@@ -4332,14 +4552,14 @@ document.getElementById('versionSelect')?.addEventListener('change', function() 
     if (this.value && model && hwRev && mcu) {
         PrebuiltManager.filterByVersion(model, hwRev, mcu, this.value);
     }
-    updateProgramButtonForCurrentTab();
+    updateOneRomControls();
 });
 
 document.getElementById('romConfigSelect')?.addEventListener('change', function() {
     if (this.value) {
         PrebuiltManager.selectRomConfig(this.value);
     }
-    updateProgramButtonForCurrentTab();
+    updateOneRomControls();
 });
 
 // Move the Programming Options block into the given tab.
@@ -4383,7 +4603,7 @@ tabButtons.forEach(button => {
         document.querySelector('.firmware-section .buttons-and-bar').style.display = 'flex';
 
         // Update program button for the new active tab
-        updateProgramButtonForCurrentTab();
+        updateOneRomControls();
 
         // Initialize prebuilt manager if pre-built tab is active on load
         if (targetTab === 'prebuilt' && PrebuiltManager.manifests.length === 0) {
@@ -4438,8 +4658,6 @@ tabButtons.forEach(button => {
         }
     }
 
-   // Initialize Program button state
-   updateProgramButtonForCurrentTab();
 })();
 
 document.getElementById('fileUploadBox').addEventListener('change', function() {
@@ -4451,15 +4669,15 @@ document.getElementById('fileUploadBox').addEventListener('change', function() {
         fileNameSpan.textContent = 'No file selected';
         fileNameSpan.style.color = 'var(--text-secondary)';
     }
-    updateProgramButtonForCurrentTab();
+    updateOneRomControls();
 });
 
 // URL tab event listeners
-document.getElementById('mcuSelectUrl').addEventListener('change', updateProgramButtonForCurrentTab);
-document.getElementById('fileLocationBox').addEventListener('input', updateProgramButtonForCurrentTab);
+document.getElementById('mcuSelectUrl').addEventListener('change', updateOneRomControls);
+document.getElementById('fileLocationBox').addEventListener('input', updateOneRomControls);
 
 // File tab event listeners
-document.getElementById('mcuSelectFile').addEventListener('change', updateProgramButtonForCurrentTab);
+document.getElementById('mcuSelectFile').addEventListener('change', updateOneRomControls);
 
 function applyDetectedDeviceToPrebuilt() {
     if (PrebuiltManager.manifests.length === 0) return;
@@ -4491,7 +4709,7 @@ function applyDetectedDeviceToPrebuilt() {
         PrebuiltManager.filterByVersion(device.model, device.hw_rev, mcuLower, version);
     }
 
-    updateProgramButtonForCurrentTab();
+    updateOneRomControls();
 }
 
 async function applyDetectedDeviceToCustom() {
@@ -4610,6 +4828,11 @@ async function applyDetectedDeviceToSlots() {
 async function readAndParseDevice({ onPhase = () => {} } = {}) {
     onPhase('Reading');
 
+    // The parse needs the WASM. A connection over WiFi without a password
+    // can be up before it has loaded. One that failed to load leaves the
+    // firmware unrecognised, as before.
+    await wasmReady.catch(() => null);
+
     // Read the first 64KB of flash. Metadata - and therefore the plugin/ROM
     // list - lives within this range for both firmware generations.
     let firmwareData = await dfu.upload(65536);
@@ -4721,6 +4944,8 @@ function setDetectedDevice(summary) {
 }
 
 async function readAndDisplayDeviceInfo() {
+    showConnection();
+
     // Save the original progress handler
     const originalProgressHandler = window.dfuProgressHandler;
 
@@ -4761,7 +4986,7 @@ async function readAndDisplayDeviceInfo() {
 
         // Status: firmware for a board type other than the one commissioned in
         // OTP overrides everything, then a corrupt parse. The run state comes
-        // from the USB interface (authoritative), not the parse.
+        // from the USB interface or Airfrog's TARGET (authoritative), not the parse.
         const firmwareName = lab ? 'One ROM Lab firmware' : 'One ROM firmware';
         const runState = dfu.isRunMode() ? 'Running' : 'Stopped';
         const typeMismatch = summary.commissioned_board && summary.hw_rev &&
@@ -4838,10 +5063,11 @@ async function readAndDisplayDeviceInfo() {
     }
 }
 
-// Format a DeviceSummary ROM/plugin entry for display, appending "(active)" to
-// the slot currently being served (running devices only).
+// Format a DeviceSummary ROM/plugin entry for display, appending "(selected)"
+// to the slot One ROM records as served (running devices only). The record can
+// be out of date where the ROM in use was changed while One ROM runs.
 function formatRomEntry(entry) {
-    return entry.active ? `${entry.label} (active)` : entry.label;
+    return entry.active ? `${entry.label} (selected)` : entry.label;
 }
 
 // Fetch callback handed to resolve_plugin_label: (url) => Uint8Array. Mirrors
@@ -4850,7 +5076,7 @@ function formatRomEntry(entry) {
 async function pluginManifestFetch(url) {
     const resp = await fetch(url);
     if (!resp.ok) {
-        throw new Error(`Failed to fetch ${url}: ${resp.status}`);
+        throw new Error(`Failed to fetch ${url} (HTTP ${resp.status})`);
     }
     return new Uint8Array(await resp.arrayBuffer());
 }
@@ -4858,7 +5084,7 @@ async function pluginManifestFetch(url) {
 // Replace each plugin's raw image-source label with a friendly name resolved by
 // the WASM `resolve_plugin_label`, then re-render the plugins line. Best-effort:
 // a plugin that fails to resolve (or an unreachable manifest) keeps its raw
-// label, and the "(active)" marker is preserved throughout. Plugins are passed
+// label, and the "(selected)" marker is preserved throughout. Plugins are passed
 // by their index in the list, which is their slot order (0 = system, 1 = user).
 async function upgradePluginLabels(plugins, element) {
     if (!resolve_plugin_label) return; // WASM not initialised
@@ -4868,7 +5094,7 @@ async function upgradePluginLabels(plugins, element) {
             try {
                 const info = await resolve_plugin_label(index, entry.label, pluginManifestFetch);
                 const label = info?.label ?? entry.label;
-                return entry.active ? `${label} (active)` : label;
+                return entry.active ? `${label} (selected)` : label;
             } catch {
                 // Keep the raw label on any failure.
                 return formatRomEntry(entry);
@@ -4879,14 +5105,11 @@ async function upgradePluginLabels(plugins, element) {
     element.textContent = labels.join(', ');
 }
 
-stopButtons.forEach(btn => btn.addEventListener('click', stopDevice));
-runButtons.forEach(btn => btn.addEventListener('click', runDevice));
-document.getElementById('connectBtn').addEventListener('click', async function() {
-    const connectBtn = this;
+stopButtons.forEach(btn => btn.addEventListener('click', () => useOneRomClaimed(stopDevice)));
+runButtons.forEach(btn => btn.addEventListener('click', () => useOneRomClaimed(runDevice)));
+document.getElementById('connectBtn').addEventListener('click', () => useOneRomClaimed(async () => {
+    const connectBtn = document.getElementById('connectBtn');
     const originalText = connectBtn.textContent;
-    
-    connectBtn.disabled = true;
-    connectProgramButton.disabled = true;
 
     try {
         connectBtn.textContent = 'Connecting';
@@ -4894,7 +5117,6 @@ document.getElementById('connectBtn').addEventListener('click', async function()
         await connectAndRead();
         
         connectBtn.textContent = 'Reconnect';
-        connectBtn.disabled = false;
         
         await dfu.disconnect();
         
@@ -4906,7 +5128,7 @@ document.getElementById('connectBtn').addEventListener('click', async function()
             return;
         }
         
-        alert('Failed to connect or read from device: ' + (error.message || error));
+        alertStage('Failed to connect to One ROM: ', error);
         connectBtn.textContent = originalText;
         
         try {
@@ -4914,11 +5136,17 @@ document.getElementById('connectBtn').addEventListener('click', async function()
         } catch (e) {
             // Ignore disconnect errors
         }
-    } finally {
-        updateProgramButtonForCurrentTab();
-        connectBtn.disabled = false;
     }
-});
+}));
+
+// The controls that use One ROM, greyed out while one of them does
+addOneRomControl([document.getElementById('connectBtn')]);
+addOneRomControl([connectProgramButton], programTabReady);
+addOneRomControl(stopButtons);
+addOneRomControl(runButtons);
+addOneRomControl([document.getElementById('slotDetectBtn')]);
+addOneRomControl([document.getElementById('slotLoadDeviceBtn')]);
+addOneRomControl(connectOverInputs);
 
 // Updates the button text. "Connecting", "Erasing", etc.
 window.dfuStatusHandler = function(status) {
@@ -4937,7 +5165,7 @@ window.dfuDisconnectHandler = function() {
     connectProgramButton.innerHTML = "Program";
 
     // Enable the button again
-    updateProgramButtonForCurrentTab();
+    updateOneRomControls();
 
     // Reset the progress bar
     progressBar.value = 0;

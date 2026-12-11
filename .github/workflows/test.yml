@@ -1,0 +1,90 @@
+# Runs the One ROM Airfrog extension's tests with airfrog-ext built from
+# airfrog-v2, the fake Airfrog and client library from airfrog-site,
+# picoflash's package from picoflash, and the onerom CLI from crates.io, which
+# builds the One ROM firmware the tests read. airfrog-v2, airfrog-site and
+# picoflash are checked out at the branch in
+# airfrog/extensions/one-rom/tests/airfrog-branch, or main when they don't
+# have it.
+# A client library version published in airfrog-images, checked out at main,
+# is served from there. Any other version is served from airfrog-site.
+# A picoflash version with a tag in picoflash is served from that tag. Any
+# other version is served from the picoflash checkout.
+name: Test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    env:
+      AIRFROG_SITE: ${{ github.workspace }}/airfrog-site
+      PICOFLASH_DIR: ${{ github.workspace }}/picoflash
+      AIRFROG_EXT: ${{ github.workspace }}/airfrog-v2/rust/target/release/airfrog-ext
+      ONEROM: onerom
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: one-rom-site
+      - name: Choose each Airfrog repository's branch
+        id: branch
+        run: |
+          branch="$(tr -d '[:space:]' < one-rom-site/airfrog/extensions/one-rom/tests/airfrog-branch)"
+          for repo in airfrog-v2 airfrog-site picoflash; do
+            ref=main
+            if git ls-remote --exit-code --heads "https://github.com/piersfinlayson/${repo}" "refs/heads/${branch}" > /dev/null; then
+              ref="${branch}"
+            fi
+            echo "${repo}=${ref}" >> "${GITHUB_OUTPUT}"
+          done
+      - uses: actions/checkout@v7
+        with:
+          repository: piersfinlayson/airfrog-v2
+          ref: ${{ steps.branch.outputs['airfrog-v2'] }}
+          path: airfrog-v2
+      - uses: actions/checkout@v7
+        with:
+          repository: piersfinlayson/airfrog-site
+          ref: ${{ steps.branch.outputs['airfrog-site'] }}
+          path: airfrog-site
+      - uses: actions/checkout@v7
+        with:
+          repository: piersfinlayson/airfrog-images
+          path: airfrog-images
+      - uses: actions/checkout@v7
+        with:
+          repository: piersfinlayson/picoflash
+          ref: ${{ steps.branch.outputs['picoflash'] }}
+          path: picoflash
+          fetch-depth: 0
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: airfrog-v2/rust
+
+      - name: Build airfrog-ext
+        working-directory: airfrog-v2/rust
+        run: cargo build --release -p airfrog-ext
+
+      - name: Install the onerom CLI
+        run: cargo install onerom-cli --version 0.6.1 --locked
+
+      - name: Install Node.js
+        run: airfrog-site/ci/install-node.sh >> "${GITHUB_PATH}"
+
+      - name: Allow Chrome's sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Test the One ROM Airfrog extension
+        working-directory: one-rom-site/airfrog/extensions/one-rom
+        run: |
+          tests/run.sh
+          CHROME="$(command -v google-chrome)" node tests/chrome.test.mjs

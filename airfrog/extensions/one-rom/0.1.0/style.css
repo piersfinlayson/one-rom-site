@@ -1,0 +1,5 @@
+table.slots { width: 100%; }
+td.num { color: var(--muted); width: 2.5em; font-variant-numeric: tabular-nums; }
+td.act { text-align: right; padding-right: 0; white-space: nowrap; }
+td.act > span { display: flex; justify-content: flex-end; align-items: center; min-height: calc(1.45em + 16px); }
+tr.serving td { font-weight: 600; }

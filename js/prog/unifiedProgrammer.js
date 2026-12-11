@@ -35,6 +35,82 @@ const REBOOT_REENUMERATE_TIMEOUT_MS = 2500;
 // progress bar follow the write and the console log show where a write stopped.
 const WRITE_CHUNK_BYTES = 64 * 1024;
 
+// Fire over WiFi, through an Airfrog connected to it. Airfrog reaches One ROM's
+// firmware over ORICP (PICOBOOT_ORICP) while it runs, and the RP2350's boot
+// ROM over SWD (PICOBOOT_RP2350_SWD) while it is stopped. TARGET, the message
+// in which Airfrog reports what it found, takes the place of the USB PID as
+// the run state. web/index.html loads Airfrog's modules as
+// window.AirfrogModules.
+
+// Device Status's text, and the failure of a control, when One ROM isn't
+// responding through Airfrog.
+const ONEROM_NOT_RESPONDING = 'One ROM not responding. Press Stop to restart it in its bootloader.';
+
+// How long to wait for Airfrog to identify One ROM, after connecting or a
+// reboot. The onerom CLI waits as long.
+const AIRFROG_TARGET_WAIT_MS = 5000;
+
+// The wait for Airfrog's response to a claim.
+const AIRFROG_CLAIM_TIMEOUT_MS = 5000;
+
+// The PICOBOOT timeout for each command over WiFi, as the onerom CLI's for
+// erases.
+const AIRFROG_ENDPOINT_TIMEOUT_MS = 20000;
+
+// One ROM's reset into its bootloader on Airfrog's J1 pins: RUN on J1-4 and
+// BOOTSEL on J1-6, both active low. Used where Airfrog's pin map doesn't have
+// a boot pin, as by the onerom CLI.
+const ONEROM_RESET_PINS = {
+    resetPin: 'J1-4', resetLevel: 1, resetMs: 20,
+    bootPin: 'J1-6', bootLevel: 1, bootDelayMs: 10, bootHoldMs: 100,
+};
+
+// Speed estimates over WiFi (bytes per second), from Airfrog's AC2 design: a
+// stopped Fire is programmed and read over SWD, a running one read over I2C.
+const AIRFROG_SPEEDS = {
+    READ: 125 * 1024,
+    RUNNING_READ: 21 * 1024,
+    ERASE: 400 * 1024,
+    WRITE: 125 * 1024,
+};
+
+/**
+ * What Airfrog's TARGET reaches with PICOBOOT: 'firmware' (One ROM running),
+ * 'bootRom' (stopped), or null while Airfrog identifies the target or where
+ * it reaches neither.
+ * @param {Object} target - TargetInfo
+ * @returns {string|null}
+ */
+function airfrogReached(target) {
+    const { Operation, Service } = window.AirfrogModules;
+    if (!target.identified()) {
+        return null;
+    } else if (target.supports(Service.PICOBOOT_ORICP, Operation.PICOBOOT_ORICP_COMMAND)) {
+        return 'firmware';
+    } else if (target.supports(Service.PICOBOOT_RP2350_SWD, Operation.PICOBOOT_RP2350_SWD_COMMAND)) {
+        return 'bootRom';
+    }
+    return null;
+}
+
+let OneRomAirfrogTarget = null;
+
+/**
+ * The picoflash transport to One ROM through airfrog. One ROM's firmware
+ * answers PICOBOOT as it does over USB, with the USB plugin's VID and PID.
+ * @param {Object} airfrog - an Airfrog connection
+ */
+function oneRomAirfrogTarget(airfrog) {
+    if (!OneRomAirfrogTarget) {
+        OneRomAirfrogTarget = class extends window.AirfrogModules.AirfrogTarget {
+            getTarget() {
+                return super.getTarget() ?? new window.PicobootTarget('CUSTOM', 0x1209, 0xf542);
+            }
+        };
+    }
+    return new OneRomAirfrogTarget(airfrog, window.AirfrogModules);
+}
+
 function isOneRomDevice(device) {
     return ONEROM_USB_DEVICES.some(known =>
         known.vendorId === device.vendorId && known.productId === device.productId);
@@ -44,6 +120,15 @@ function isOneRomDevice(device) {
 class UnifiedProgrammer {
     constructor() {
         this.deviceType = null;  // 'Ice' or 'Fire'
+        this.airfrog = null;     // the connection to Airfrog, for Fire over WiFi
+        this.airfrogUnreached = false;  // Airfrog reaches neither One ROM's firmware nor its boot ROM
+        this.useActive = false;  // a use of One ROM is in progress, see beginUse()
+        this.useClaim = null;    // the connection whose claim the use holds
+        // Called when the connection over WiFi closes, with the AirfrogError
+        // that closed it, or null where closeWifi() closed it.
+        this.onWifiClose = null;
+        // Called when Airfrog's window has logged in, before One ROM is read
+        this.onWifiOpen = null;
         this.dfuDevice = null;
         this.picobootDevice = null;
         this.cachedUsbDevice = null;
@@ -70,6 +155,9 @@ class UnifiedProgrammer {
      * @returns {Promise<void>}
      */
     async connect(forcePicker = false) {
+        if (!forcePicker && this.airfrog) {
+            await this._holdClaim();
+        }
         // Already connected, and not being asked to choose a device: there is
         // nothing to do. Without this, connecting again builds a second device
         // object on top of the first - which happens whenever a caller reattaches
@@ -77,6 +165,14 @@ class UnifiedProgrammer {
         // only thing that drops a connection underneath us is reboot(), which
         // disconnects and clears deviceType, so this cannot mask a stale handle.
         if (this.isConnected() && !forcePicker) {
+            return;
+        }
+
+        // Connect is USB. Without it, a connection over WiFi stays in use.
+        if (forcePicker) {
+            this.closeWifi();
+        } else if (this.airfrog) {
+            await this._connectAirfrog();
             return;
         }
 
@@ -147,6 +243,204 @@ class UnifiedProgrammer {
     }
     
     /**
+     * Connect to a Fire over WiFi, through the Airfrog at host. Call it from
+     * a click: it opens Airfrog's page in a window, which only a click can
+     * do. The window logs in to Airfrog and stays open while the connection
+     * is in use. disconnect() leaves the connection open, so later
+     * operations don't open the window again.
+     * @param {string} host - Airfrog's host
+     * @returns {Promise<void>}
+     */
+    async connectWifi(host) {
+        this.closeWifi();
+        // Opens the window before anything is awaited
+        const pending = window.AirfrogModules.Airfrog.connectBridge(host);
+        await this.disconnect();
+        let airfrog;
+        try {
+            airfrog = await pending;
+        } catch (error) {
+            // Marks a failure to connect to Airfrog, before One ROM is reached
+            error.airfrogConnect = true;
+            throw error;
+        }
+        this.onWifiOpen?.();
+        airfrog.addEventListener('close', (event) => {
+            if (this.airfrog !== airfrog) {
+                return;
+            }
+            this.airfrog = null;
+            this.picobootDevice = null;
+            this.deviceType = null;
+            this.onWifiClose?.(event.detail);
+        });
+        this.airfrog = airfrog;
+        await this._connectAirfrog();
+    }
+
+    /**
+     * Starts a use of One ROM, which endUse() ends. Over WiFi the use holds
+     * Airfrog's claim on the target from its first step, on the connection
+     * that step uses, to endUse(). So another connection, such as Airfrog's
+     * own page, can't use One ROM between the use's steps. Where the claim
+     * can't be had, the step runs without it and reports the refusal itself.
+     * Nothing is awaited here, so a use can still open Airfrog's window.
+     */
+    beginUse() {
+        this.useActive = true;
+    }
+
+    /**
+     * Ends the use beginUse() started, and its claim.
+     */
+    endUse() {
+        this.useActive = false;
+        this.useClaim?.release();
+        this.useClaim = null;
+    }
+
+    /**
+     * During a use, claims the target on the connection in use, once.
+     * @private
+     */
+    async _holdClaim() {
+        const airfrog = this.airfrog;
+        if (!this.useActive || !airfrog || this.useClaim === airfrog) {
+            return;
+        }
+        // A claim on a connection the use no longer uses
+        this.useClaim?.release();
+        this.useClaim = null;
+        try {
+            await airfrog.claim(AIRFROG_CLAIM_TIMEOUT_MS);
+            this.useClaim = airfrog;
+        } catch (error) {
+            console.log('Claim failed: ' + error.message);
+        }
+    }
+
+    /**
+     * Close the connection over WiFi, and Airfrog's window.
+     */
+    closeWifi() {
+        const airfrog = this.airfrog;
+        if (!airfrog) {
+            return;
+        }
+        this.airfrog = null;
+        if (this.deviceType === 'Fire') {
+            this.picobootDevice = null;
+            this.deviceType = null;
+        }
+        airfrog.close();
+        this.onWifiClose?.(null);
+    }
+
+    /**
+     * Whether Fire is reached over WiFi.
+     * @returns {boolean}
+     */
+    isWifi() {
+        return this.airfrog !== null;
+    }
+
+    /**
+     * Whether Fire is connected over WiFi but Airfrog reaches neither One
+     * ROM's firmware nor its boot ROM, for example where One ROM isn't
+     * responding. Stop resets One ROM into its bootloader, and Program
+     * stops it first. Nothing else is available.
+     * @returns {boolean}
+     */
+    isUnreachable() {
+        return this.isWifi() && this.deviceType === 'Fire' && this.airfrogUnreached;
+    }
+
+    /**
+     * Airfrog's TARGET once it has identified One ROM, or the last one where
+     * it doesn't within AIRFROG_TARGET_WAIT_MS.
+     * @private
+     */
+    async _identifiedTarget() {
+        const airfrog = this.airfrog;
+        return await airfrog.waitForTarget(AIRFROG_TARGET_WAIT_MS, t => t.identified())
+            ?? airfrog.getTarget();
+    }
+
+    /**
+     * The PICOBOOT connection, which isn't there where Airfrog doesn't reach
+     * One ROM.
+     * @private
+     */
+    _picoboot() {
+        if (!this.picobootDevice) {
+            throw new Error(ONEROM_NOT_RESPONDING);
+        }
+        return this.picobootDevice;
+    }
+
+    /**
+     * Connect to the One ROM Airfrog reaches, as its last TARGET reports.
+     * Where Airfrog reaches neither its firmware nor its boot ROM the
+     * connection is made without PICOBOOT. See isUnreachable().
+     * @private
+     */
+    async _connectAirfrog() {
+        const airfrog = this.airfrog;
+        await this._holdClaim();
+        if (this.isConnected()) {
+            return;
+        }
+        let target = await this._identifiedTarget();
+        // Airfrog finds a One ROM built with SWD disabled only through an
+        // IDENTIFY that lists it.
+        if (target.identified() && !airfrogReached(target)) {
+            try {
+                await airfrog.identify(0, [window.AirfrogModules.Firmware.ONE_ROM]);
+            } catch (error) {
+                console.log('IDENTIFY failed: ' + error.message);
+            }
+            target = airfrog.getTarget();
+        }
+        const reached = airfrogReached(target);
+        if (!reached) {
+            this.picobootDevice = null;
+            this.deviceType = 'Fire';
+            this.runMode = true;
+            this.airfrogUnreached = true;
+            return;
+        }
+
+        const picoboot = window.Picoboot.fromTransport(oneRomAirfrogTarget(airfrog));
+        picoboot.setTimeouts({ ...picoboot.timeouts, endpoint: AIRFROG_ENDPOINT_TIMEOUT_MS });
+        await picoboot.connect();
+        this.picobootDevice = picoboot;
+        this.deviceType = 'Fire';
+        this.runMode = (reached === 'firmware');
+        this.airfrogUnreached = false;
+    }
+
+    /**
+     * The Fire's PICOBOOT connection, over USB or WiFi.
+     * @private
+     */
+    _fire() {
+        return this.airfrog ? this._picoboot() : this.picobootDevice;
+    }
+
+    /**
+     * Speed estimates for Fire's operations
+     * @private
+     */
+    _speeds() {
+        if (!this.airfrog) {
+            return this.RP2350_SPEEDS;
+        }
+        return this.runMode
+            ? { ...AIRFROG_SPEEDS, READ: AIRFROG_SPEEDS.RUNNING_READ }
+            : AIRFROG_SPEEDS;
+    }
+
+    /**
      * Disconnect from the device
      * @returns {Promise<void>}
      */
@@ -180,12 +474,12 @@ class UnifiedProgrammer {
         }
         
         if (this.deviceType === 'Fire') {
-            const estimatedMs = (length / this.RP2350_SPEEDS.READ) * 1000;
+            const estimatedMs = (length / this._speeds().READ) * 1000;
             
             this._startProgressEstimation(estimatedMs);
             this.resetBeforeOtp = true;
             try {
-                const data = await this.picobootDevice.flashRead(
+                const data = await this._fire().flashRead(
                     this.RP2350_FLASH_BASE, 
                     length
                 );
@@ -226,7 +520,7 @@ class UnifiedProgrammer {
         if (this.deviceType === 'Fire') {
             // flashRead reads arbitrary addresses, RAM included.
             this.resetBeforeOtp = true;
-            return await this.picobootDevice.flashRead(addr, length);
+            return await this._fire().flashRead(addr, length);
         } else if (this.deviceType === 'Ice') {
             // Ice only ever connects in STM32 DFU bootloader mode, so it is
             // never running and has no live runtime info to read. The parser
@@ -258,10 +552,10 @@ class UnifiedProgrammer {
 
         if (this.deviceType === 'Fire') {
             if (this.resetBeforeOtp) {
-                await this.picobootDevice.resetInterface();
+                await this._fire().resetInterface();
                 this.resetBeforeOtp = false;
             }
-            return await this.picobootDevice.getConnection().otpRead(row, count, ecc);
+            return await this._fire().getConnection().otpRead(row, count, ecc);
         } else if (this.deviceType === 'Ice') {
             // An STM32 doesn't have OTP, so readAndParseDevice doesn't pass the
             // parser an OTP callback for an Ice. Throw rather than return bad
@@ -287,9 +581,11 @@ class UnifiedProgrammer {
         }
         
         if (this.deviceType === 'Fire') {
+            const picoboot = this._fire();
             // Progress counts each operation's bytes at its estimated speed
+            const speeds = this._speeds();
             const estimateMs = (op, len) => (len /
-                (op === 'erase' ? this.RP2350_SPEEDS.ERASE : this.RP2350_SPEEDS.WRITE)) * 1000;
+                (op === 'erase' ? speeds.ERASE : speeds.WRITE)) * 1000;
             const totalMs = plan.reduce((ms, step) => ms + estimateMs(step.op, step.len), 0);
             const showProgress = (ms) => dfuProgressHandler(Math.floor((ms / totalMs) * 100));
             let doneMs = 0;
@@ -314,7 +610,7 @@ class UnifiedProgrammer {
                         this.progressInterval = setInterval(() => showProgress(
                             doneMs + Math.min(Date.now() - startTime, stepMs)), 100);
 
-                        await this.picobootDevice.flashErase(step.addr, step.len);
+                        await picoboot.flashErase(step.addr, step.len);
 
                         clearInterval(this.progressInterval);
                         this.progressInterval = null;
@@ -324,7 +620,7 @@ class UnifiedProgrammer {
                         for (let chunk = 0; chunk < step.len; chunk += WRITE_CHUNK_BYTES) {
                             const len = Math.min(WRITE_CHUNK_BYTES, step.len - chunk);
                             const start = step.offset + chunk;
-                            await this.picobootDevice.flashWrite(
+                            await picoboot.flashWrite(
                                 step.addr + chunk,
                                 dataArray.subarray(start, start + len)
                             );
@@ -363,6 +659,9 @@ class UnifiedProgrammer {
      * @returns {Promise<void>}
      */
     async reboot(stopped) {
+        if (this.airfrog) {
+            return await this._rebootAirfrog(stopped);
+        }
         if (!this.isConnected()) {
             await this.connect(false);
         }
@@ -402,6 +701,14 @@ class UnifiedProgrammer {
      *          not reappear as an authorised device within the timeout
      */
     async rebootAndReconnect(stopped) {
+        if (this.airfrog) {
+            return await this._rebootAndReconnectAirfrog(stopped);
+        }
+        // Connecting can show the picker, which can allow a device that
+        // getDevices() didn't list before.
+        if (!this.isConnected()) {
+            await this.connect(false);
+        }
         const previousPid = this.cachedUsbDevice ? this.cachedUsbDevice.productId : null;
 
         // Taken before the reboot so the wait can demand a newcomer.
@@ -415,6 +722,86 @@ class UnifiedProgrammer {
         }
 
         this.cachedUsbDevice = device;
+        await this.connect(false);
+        return true;
+    }
+
+    /**
+     * reboot() over WiFi. Stop resets One ROM into its bootloader with
+     * Airfrog's RESET when Airfrog reaches neither its firmware nor its boot
+     * ROM, as `onerom control reboot --stopped` does.
+     * @private
+     */
+    async _rebootAirfrog(stopped) {
+        const airfrog = this.airfrog;
+        await this._holdClaim();
+        // A TARGET from a reset that Airfrog is still identifying doesn't
+        // say what it reaches yet.
+        const target = await this._identifiedTarget();
+        if (stopped && !airfrogReached(target)) {
+            const { Operation, Service } = window.AirfrogModules;
+            await this.disconnect();
+            if (target.supports(Service.RESET, Operation.RESET_RESET_BOOT)) {
+                await airfrog.resetBoot();
+            } else {
+                await airfrog.resetPins(ONEROM_RESET_PINS);
+            }
+            return;
+        }
+        if (!this.picobootDevice) {
+            await this.disconnect();
+            await this.connect(false);
+        }
+        try {
+            if (stopped) {
+                await this._picoboot().rebootRp2350(0x0002, 0x01, 0, 10);
+            } else {
+                await this._picoboot().rebootRp2350(0x0000, 0, 0, 10);
+            }
+        } finally {
+            await this.disconnect();
+        }
+    }
+
+    /**
+     * rebootAndReconnect() over WiFi. It waits for Airfrog's TARGET to report
+     * One ROM in the new state, in place of USB re-enumeration. One ROM can
+     * reset before Airfrog sends the reboot's response, so a failed reboot
+     * that reaches the new state succeeds.
+     * @private
+     */
+    async _rebootAndReconnectAirfrog(stopped) {
+        const airfrog = this.airfrog;
+        await this._holdClaim();
+        let rebootError = null;
+        try {
+            await this._rebootAirfrog(stopped);
+        } catch (error) {
+            console.log('Reboot failed, waiting for One ROM: ' + error.message);
+            rebootError = error;
+        }
+        const want = stopped ? 'bootRom' : 'firmware';
+        const wait = () => airfrog.waitForTarget(AIRFROG_TARGET_WAIT_MS, t => airfrogReached(t) === want);
+        let found = await wait();
+        // Airfrog finds a One ROM built with SWD disabled only through an
+        // IDENTIFY that lists it.
+        if (!found && !stopped) {
+            try {
+                await airfrog.identify(0, [window.AirfrogModules.Firmware.ONE_ROM]);
+            } catch (error) {
+                console.log('IDENTIFY failed: ' + error.message);
+            }
+            found = await wait();
+        }
+        if (!found) {
+            // BUSY: another client holds the target, so the reboot wasn't sent
+            if ((rebootError?.code ?? rebootError?.cause?.code) === 'BUSY') {
+                throw rebootError;
+            }
+            throw new Error(stopped
+                ? "One ROM's bootloader didn't respond."
+                : "One ROM's firmware didn't respond.");
+        }
         await this.connect(false);
         return true;
     }
@@ -456,7 +843,9 @@ class UnifiedProgrammer {
      * @returns {Object}
      */
     getDeviceInfo() {
-        if (this.deviceType === 'Fire') {
+        if (this.deviceType === 'Fire' && this.airfrog) {
+            return null;
+        } else if (this.deviceType === 'Fire') {
             return this.picobootDevice.getUsbDeviceInfo();
         } else if (this.deviceType === 'Ice') {
             // Construct similar info structure for Ice

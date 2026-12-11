@@ -139,6 +139,24 @@ button {
     margin-right: 0;
 }
 
+.connect-over {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1.5rem;
+    min-height: 2.75rem;
+    margin-left: 0.5rem;
+}
+
+.connect-over-label {
+    color: var(--text-secondary);
+}
+
+.connect-over input[type="text"] {
+    width: 16ch;
+    margin: 0;
+}
+
 button:hover {
     background-color: var(--button-hover-color);
     transform: translateY(-1px);
@@ -485,11 +503,33 @@ button.gold-button:hover {
     margin-bottom: 0.5rem;
 }
 
-/* A short informational line under a control, as the ROM Slot Builder's
-   .sb-note. */
-.custom-note {
-    font-size: 0.8rem;
+/* A line under a control, at body text size. Red when it reports an error. */
+#wifiStatus,
+.custom-note,
+.byte-order-note,
+#customPluginMessage,
+#slotBuilder .sb-note,
+#slotBuilder .sb-prog-note,
+#slotBuilder .sb-warn,
+#slotBuilder div.sb-slot-err {
+    font-size: 1rem;
     color: var(--text-secondary);
+}
+
+#wifiStatus.error,
+.byte-order-note.warning,
+#customPluginMessage,
+#slotBuilder .sb-note.sb-error,
+#slotBuilder .sb-warn,
+#slotBuilder div.sb-slot-err {
+    color: var(--danger);
+}
+
+#customPluginMessage {
+    margin-top: 16px;
+}
+
+.custom-note {
     margin-top: 0.5rem;
 }
 
@@ -536,16 +576,6 @@ button.gold-button:hover {
 
 a.help-text {
     cursor: pointer;
-}
-
-/* The line under Swap bytes about the image's byte order. */
-.byte-order-note {
-    color: var(--text-secondary);
-    font-size: 0.85rem;
-}
-
-.byte-order-note.warning {
-    color: var(--danger);
 }
 
 /* Lined up with the inputs past the 150px row label and its 10px gap. */
@@ -713,12 +743,7 @@ a.help-text {
 
 /* A short informational line under a section (empty version list, plugin rule). */
 #slotBuilder .sb-note {
-    font-size: 0.8rem;
-    color: var(--text-secondary);
     margin-top: 0.5rem;
-}
-#slotBuilder .sb-note.sb-error {
-    color: var(--danger);
 }
 
 /* Help: an expandable section header styled to match the h3 section headers
@@ -1089,15 +1114,17 @@ a.help-text {
 #slotBuilder .sb-field-grid > .sb-cs-row { align-self: start; }
 #slotBuilder .sb-rom-size { color: var(--text-secondary); font-size: 0.85rem; white-space: nowrap; }
 #slotBuilder .sb-swap,
+#slotBuilder .sb-boot-slot,
 #slotBuilder .sb-standby { display: inline-flex; align-items: center; gap: 0.4rem; cursor: pointer; font-size: 0.875rem; }
 #slotBuilder .sb-swap input,
+#slotBuilder .sb-boot-slot input,
 #slotBuilder .sb-standby input { margin: 0; padding: 0; cursor: pointer; }
 #slotBuilder .sb-filename { color: var(--text-secondary); font-size: 0.85rem; }
 #slotBuilder .sb-filename.sb-set { color: var(--one-rom-gold); }
 #slotBuilder .sb-addr-input { max-width: 140px; }
 /* Label input fills its row but yields room for the trailing tooltip. */
 #slotBuilder .sb-label-input { flex: 1; min-width: 0; }
-#slotBuilder .sb-slot-err { color: var(--danger); font-size: 0.8rem; }
+#slotBuilder .sb-jhint .sb-slot-err { color: var(--danger); font-size: 0.8rem; }
 
 #slotBuilder .sb-add-row {
     margin-top: 0.9rem;
@@ -1127,5 +1154,5 @@ a.help-text {
     gap: 0.6rem;
     flex-wrap: wrap;
 }
-#slotBuilder .sb-prog-note { font-size: 0.85rem; color: var(--text-secondary); margin-top: 0.5rem; }
-#slotBuilder .sb-warn { color: var(--danger); font-size: 0.85rem; margin-top: 0.5rem; }
+#slotBuilder .sb-prog-note { margin-top: 0.5rem; }
+#slotBuilder .sb-warn { margin-top: 0.5rem; }

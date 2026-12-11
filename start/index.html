@@ -41,8 +41,8 @@
 
         <div>
             <h2>Installing</h2>
-            <p><strong>Always</strong> install One ROM in the correct orientation.  Pin 1 is clearly marked with a white L (corner) shape on the PCB.  The USB connector is always at <strong>the other end</strong> to pin 1.</p>
-            <p>⚠️ Incorrect installation can damage your One ROM, your retro system, or both.</p>
+            <p>⚠️ <strong>Always ensure One ROM is correctly oriented when installing in your retro system - incorrect orientation can damage One ROM or your retro system.</strong></p>
+            <p>Pin 1 is clearly marked with a white L (corner) shape on the PCB.  The USB connector is always at <strong>the other end</strong> to pin 1.</p>
             <div style="display: flex; gap: 1rem; justify-content: center; margin-top: 1rem;">
                 <img src="/images/one-rom/pin1-a3-subset.png" alt="One ROM Pin 1" style="height: 300px">
                 <img src="/images/one-rom/pin1-a3-whole.png" alt="One ROM Pin 1" style="height: 300px">
@@ -118,24 +118,9 @@
         <hr>
 
         <div>
-            <h2>Pro (SWD) Programming</h2>
+            <h2>Wireless Programming</h2>
             <p>
-                For One ROM Pro, you need an SWD programmer, also known as a debug programmer, to program the One ROM device.
-            </p>
-            <p>
-                Raspberry Pi's <a href="https://www.raspberrypi.com/documentation/microcontrollers/debug-probe.html">Debug Probe</a> has excellent compatibility with both One ROM Fire and Ice.  You can also use a standard <a href="https://github.com/piersfinlayson/one-rom/blob/main/docs/PI-PICO-PROGRAMMER.md">Raspberry Pi Pico</a> as an SWD programmer.
-            </p>
-            <p>
-                Alternatively, many other SWD programmers are available.  A generic CMSIS-DAP or DAPLink programmer from one of the usual online marketplaces should work and only cost a few dollars. You can also use <a href="https://piers.rocks/u/airfrog" target="_blank">Airfrog</a>, a companion project, for wireless programming and debugging.
-            </p>
-            <p>
-                You must connect the CLK, DIO and GND pins from the programmer to the corresponding pins on One ROM.
-            </p>
-            <p>
-                You will also need to power One ROM with 5V to program it.  This can be done by connecting the 5V pin from the programmer (if it has one) to the 5V pin on One ROM.  Alternatively, you can install One ROM in a retro system and power it on for programming.
-            </p>
-            <p>
-                <strong>Always ensure One ROM is correctly oriented when installing in your retro system - incorrect orientation can damage One ROM or your retro system.</strong>
+                Use <a href="https://airfrog.org" target="_blank">Airfrog</a> for wireless programming and management of One ROM.
             </p>
         </div>
 

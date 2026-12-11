@@ -32,8 +32,30 @@
 
     <!-- Picoboot library for RP2350 (Fire) -->
     <script type="module">
-        import { Picoboot } from 'https://picoflash.org/releases/v0.1.5/pkg/picoboot.js';
+        import { Picoboot, Target } from 'https://picoflash.org/releases/v0.2.0/pkg/index.js';
         window.Picoboot = Picoboot;  // Make it globally available
+        window.PicobootTarget = Target;
+    </script>
+
+    <!-- Airfrog's modules for connecting through Airfrog, in their own script so a
+         failure to load them leaves USB working -->
+    <script type="module">
+        try {
+            // The client library's version under the Airfrog manifest's js_library
+            const { AIRFROG_MANIFEST_URL } = await import('/js/site/airfrog.js');
+            const { fetchWithin, importWithin } = await import('/js/site/download.js');
+            const airfrogManifest = await fetchWithin(AIRFROG_MANIFEST_URL).then(r => r.json());
+            const library = new URL('v0.1.0/', airfrogManifest.js_library);
+            const [{ Airfrog, Firmware, PinLevel, Operation, Service }, { AirfrogTarget }] = await Promise.all([
+                importWithin(new URL('airfrog.js', library)),
+                importWithin('https://picoflash.org/releases/v0.2.0/pkg/airfrog-transport.js'),
+            ]);
+            window.AirfrogModules = { Airfrog, AirfrogTarget, Firmware, PinLevel, Operation, Service };
+        } catch (error) {
+            console.error('Airfrog modules failed to load:', error);
+            // null where they failed to load, undefined while they load
+            window.AirfrogModules = null;
+        }
     </script>
 
     <script src="/js/prog/unifiedProgrammer.js"></script>
@@ -64,6 +86,18 @@
         <!-- Device Connection Section -->
         <div class="device-section">
             <h2>Device Information</h2>
+            <div class="connect-over">
+                <span class="connect-over-label">Connect over:</span>
+                <label class="radio-option">
+                    <input type="radio" name="connectOver" value="usb" checked>
+                    <span>USB</span>
+                </label>
+                <label class="radio-option">
+                    <input type="radio" name="connectOver" value="airfrog">
+                    <span>Airfrog</span>
+                </label>
+                <input class="hidden" id="wifiHost" type="text" placeholder="airfrog.local" spellcheck="false" autocapitalize="off" title="Airfrog's name or IP address, e.g. airfrog.local, 192.168.1.50">
+            </div>
             <div class="buttons-and-bar">
                 <div class="device-buttons">
                     <button class="gold-button" id="connectBtn">Connect</button>
@@ -72,9 +106,14 @@
                 </div>
                 <progress id="connectProgressBar" value="0" max="100"></progress>
             </div>
+            <p class="hidden" id="wifiStatus"></p>
             
             <!-- Device Summary (shown after connection) -->
             <div class="info-summary hidden" id="deviceSummary">
+                <div class="info-row">
+                    <span class="info-label">Connection:</span>
+                    <span id="deviceConnection"></span>
+                </div>
                 <div class="info-row">
                     <span class="info-label">Device Status:</span>
                     <span id="deviceStatus"></span>
@@ -465,7 +504,7 @@
                                     <option value="">None</option>
                                 </select>
                             </div>
-                            <div id="customPluginMessage" class="config-description"></div>
+                            <div id="customPluginMessage" class="hidden"></div>
                         </div>
 
                         <!-- Programming Options is moved here when this tab is shown -->
@@ -571,6 +610,7 @@
                     </li>
                     <li>Plug in your One ROM.</li>
                     <li>Click the "Connect" button.  A popup will appear asking you to select a device. Select "One ROM", "One ROM Bootloader" or "RP2350 Boot" and click "Connect".  On Android you may receive another pop-up asking you to confirm the browser's USB access.</li>
+                    <li>For a One ROM Fire with an Airfrog, choose "Connect over: Airfrog", enter your Airfrog's name or IP address and click "Connect". Keep the Airfrog's pop-up window open while using One ROM Web.</li>
                     <li>The device's current firmware will be read and analyzed, with information being displayed once complete.</li>
                     <li>Choose the firmware source: Pre-built, Custom, Local or URL.</li>
                     <li>Choose a pre-built config, upload and configure the ROM image, select a local firmware file, or enter the URL of the firmware file to program.</li>
