@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-12
+
+- Amiga disk manager page - u/adm
+- TRS-80 Model 1 Virtual Cassette Recorder - u/vcr
+
 ## 2026-12-11
 
 - WASM v0.6.3

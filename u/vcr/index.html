@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="/style.css">
+    <link rel="shortcut icon" href="/images/favicon.png" type="image/x-icon" />
+
+    <title>TRS-80 Virtual Cassette Recorder - One ROM</title>
+    <meta name="description" content="Load and save TRS-80 Model I cassette files on a PC over USB through One ROM.">
+    <link rel="canonical" href="https://onerom.org/u/vcr/" />
+
+    <style>
+        pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    </style>
+</head>
+
+<body>
+    <div class="app">
+
+        <h1>TRS-80 Virtual Cassette Recorder</h1>
+
+        <p>The Virtual Cassette Recorder (VCR) replaces a TRS-80 Model I's cassette recorder with a PC over USB through One ROM.</p>
+        <p></p>It is faster, more reliable and more convenient than a real cassette recorder.</p>
+
+        <img src="vcr.png" alt="A TRS-80 saving a BASIC program to the VCR and loading it back" style="width: 100%; max-width: 768px; height: auto; aspect-ratio: 4 / 3; image-rendering: pixelated; align-self: center; margin-top: 1rem;">
+
+        <ul>
+            <li>Load <code>.CAS</code> files from the PC</li>
+            <li>Save programs and data to the PC</li>
+            <li>Use Level II BASIC's own cassette commands</li>
+        </ul>
+
+        <p>The ROM version is recommended.</p>
+        <ul>
+            <li>ROM version: replaces Level II BASIC's cassette routines in ROM. Doesn't use RAM.</li>
+            <li>CMD version: a program you run from DustyBoot. Easier to install than the ROM version, but uses about 1.5KB at the top of RAM and is slower.</li>
+        </ul>
+
+        <hr>
+
+        <h2>Requirements</h2>
+        <ul>
+            <li>TRS-80 Model I with Level II BASIC</li>
+            <li>One ROM Fire 24 rev C or later and a USB cable</li>
+            <li>One ROM firmware v0.8.2 or later</li>
+            <li>A jumper lead</li>
+            <li>A Windows, macOS or Linux PC with Python 3 and pyserial (<code>pip install pyserial</code>)</li>
+            <li><a href="https://dustysvintageworkshop.com/dustyboot-downloads.html">DustyBoot</a> to program One ROM</li>
+        </ul>
+
+        <hr>
+
+        <h2>Installing</h2>
+        <ol>
+            <li>Turn the TRS-80 off. Replace ROM A (Z33) with One ROM and remove ROM B (Z34). Installing One ROM the wrong way round can damage One ROM or the TRS-80. See <a href="/start/">Getting Started</a>.</li>
+            <li>Connect One ROM's X1 pin to pin 20 of the empty ROM B socket with the jumper lead.</li>
+            <li>Connect One ROM to the PC over USB.</li>
+            <li>Program One ROM with DustyBoot for the ROM version or the CMD version.</li>
+        </ol>
+
+        <h3>ROM version</h3>
+        <ol>
+            <li>From <a href="#downloads">Downloads</a> save <code>make_images.py</code>, <code>image1.hex</code>, <code>image2.hex</code> and <code>cassette_server.py</code> to one folder on the PC.</li>
+            <li>Download <code>rom_a_L2_v13.bin</code> and <code>rom_b_L2_v13.bin</code> from <a href="https://github.com/RetroStack/TRS-80-Model-I-System-ROMs/tree/main/1-Option_2x64">TRS-80-Model-I-System-ROMs</a> to the same folder.</li>
+            <li>In that folder build VCR's ROM images:
+                <pre><code>python3 make_images.py rom_a_L2_v13.bin rom_b_L2_v13.bin images</code></pre></li>
+            <li>In DustyBoot add <code>image1_rom_a.bin</code> and <code>image1_rom_b.bin</code> from the <code>images</code> folder as a two-ROM set. This is VCR's menu entry.</li>
+            <li>Add <code>image2_rom_a.bin</code> and <code>image2_rom_b.bin</code> to the slot immediately after image 1.</li>
+            <li>Use DustyBoot to program One ROM.</li>
+        </ol>
+
+        <h3>CMD version</h3>
+        <ol>
+            <li>From <a href="#downloads">Downloads</a> save <code>casdrv.cmd</code> and <code>cassette_server.py</code> to the PC.</li>
+            <li>In DustyBoot add your Level II BASIC ROM A and ROM B as a two-ROM set. If you don't have them as files, use <a href="https://github.com/RetroStack/TRS-80-Model-I-System-ROMs/tree/main/1-Option_2x64">TRS-80-Model-I-System-ROMs</a>.</li>
+            <li>Add <code>casdrv.cmd</code> as a CMD program.</li>
+            <li>Use DustyBoot to program One ROM.</li>
+        </ol>
+
+        <hr>
+
+        <h2>Using</h2>
+        <ol>
+            <li>Download the <code>.CAS</code> files you want to load, for example from the <a href="https://classic-computers.org.nz/system-80/software_cassette_archive.htm">System 80 and TRS-80 Model 1 cassette archive</a>.</li>
+            <li>On the PC start <code>cassette_server.py</code> with the <code>.CAS</code> files you downloaded:
+                <pre><code>python3 cassette_server.py --save &lt;dir&gt; &lt;port&gt; first.cas second.cas</code></pre></li>
+            <li>On the TRS-80 select the VCR from DustyBoot's menu.</li>
+            <li>Use <code>CLOAD</code>, <code>CLOAD?</code>, <code>CSAVE</code>, <code>SYSTEM</code>, <code>INPUT#-1</code> and <code>PRINT#-1</code> as with a real cassette recorder.</li>
+        </ol>
+        <p><code>&lt;dir&gt;</code> is an existing folder on the PC for saved files.</p>
+        <p><code>&lt;port&gt;</code> is One ROM's serial port:</p>
+        <ul>
+            <li>Linux: <code>/dev/ttyACM0</code></li>
+            <li>macOS: <code>/dev/cu.usbmodem*</code></li>
+            <li>Windows: a <code>COM</code> port, for example <code>COM3</code></li>
+        </ul>
+        <p>The cassette contains the files in the order listed. After the last file the cassette starts again at the first file.</p>
+        <p><code>CSAVE</code> and <code>PRINT#-1</code> save new files to <code>&lt;dir&gt;</code>. New files are added to the end of the current cassette.</p>
+
+        <hr>
+
+        <h2>Limitations</h2>
+        <ul>
+            <li>A program with its own cassette loading routines still uses a real cassette recorder.</li>
+            <li>CMD version: a BASIC program that requires almost all of the RAM may run out of memory.</li>
+            <li>CMD version: a <code>SYSTEM</code> program that loads into the top of RAM crashes.</li>
+        </ul>
+
+        <hr>
+
+        <h2 id="downloads">Downloads</h2>
+        <p>ROM version:</p>
+        <ul>
+            <li><a href="https://images.onerom.org/retro-apps/trs80-vcr-rom/latest/make_images.py">make_images.py</a></li>
+            <li><a href="https://images.onerom.org/retro-apps/trs80-vcr-rom/latest/image1.hex">image1.hex</a></li>
+            <li><a href="https://images.onerom.org/retro-apps/trs80-vcr-rom/latest/image2.hex">image2.hex</a></li>
+            <li><a href="https://images.onerom.org/retro-apps/trs80-vcr-rom/latest/cassette_server.py">cassette_server.py</a></li>
+        </ul>
+        <p>CMD version:</p>
+        <ul>
+            <li><a href="https://images.onerom.org/retro-apps/trs80-vcr-cmd/latest/casdrv.cmd">casdrv.cmd</a></li>
+            <li><a href="https://images.onerom.org/retro-apps/trs80-vcr-cmd/latest/cassette_server.py">cassette_server.py</a></li>
+        </ul>
+        <p><a href="https://github.com/piersfinlayson/rom-bus-control-protocol/tree/main/reference/host/z80/trs80-vcr">Source code</a></p>
+
+        <div id="footer"></div>
+        <script src="/js/site/footer.js"></script>
+
+    </div>
+
+</body>
+
+<script data-goatcounter="https://onerom-site.analytics.piers.rocks/count" async src="//onerom-site.analytics.piers.rocks/count.js"></script>
+
+</html>

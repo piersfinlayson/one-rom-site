@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="/style.css">
+    <link rel="shortcut icon" href="/images/favicon.png" type="image/x-icon" />
+
+    <title>Amiga Disk Manager - One ROM</title>
+    <meta name="description" content="Read and write an Amiga's disks from a PC, over USB, through One ROM.">
+    <link rel="canonical" href="https://onerom.org/u/adm/" />
+
+    <style>
+        pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    </style>
+
+    <script src="/js/release/release.js" data-product="adm" defer></script>
+</head>
+
+<body>
+    <div class="app">
+
+        <h1>Amiga Disk Manager</h1>
+
+        <p>Amiga Disk Manager (ADM) reads and writes an Amiga's disks from a PC, over USB, through One ROM.</p>
+
+        <img src="adm.png" alt="ADM's Drives screen during a floppy disk test" style="max-width: 100%; height: auto; align-self: center; margin-top: 1rem;">
+
+        <ul>
+            <li>Test floppy disks</li>
+            <li>Copy files between the PC and the Amiga</li>
+            <li>Copy files between Amiga drives</li>
+            <li>Copy one floppy disk to another</li>
+            <li>Copy floppy disks to and from ADF files</li>
+            <li>Format disks</li>
+            <li>Mount a floppy or hard disk as a file on the PC</li>
+        </ul>
+
+        <hr>
+
+        <h2>Requirements</h2>
+        <ul>
+            <li>Amiga 500, 600 or 2000</li>
+            <li>One ROM Fire 40 and a USB cable</li>
+            <li>A Windows, macOS or Linux PC</li>
+        </ul>
+
+        <hr>
+
+        <h2>Installing</h2>
+        <ol>
+            <li>Turn the Amiga off and replace the Kickstart ROM with One ROM. Installing One ROM the wrong way round can damage One ROM or the Amiga. See <a href="/start/">Getting Started</a>.</li>
+            <li>Connect One ROM to the PC over USB.</li>
+            <li>Program One ROM with the ADM image, using the <a href="/cli/">One ROM CLI</a>:
+                <pre><code>onerom program --plugin usb --plugin host-control --slot file=https://images.onerom.org/roms/host-control/amiga-disk-manager/latest/amiga_dm_512k.bin,type=27c400,label="Amiga Disk Manager"</code></pre></li>
+            <li>Download <a href="#downloads">or-adm</a> to the PC.</li>
+        </ol>
+        <p>To install ADM as a 256KB ROM, replace:</p>
+        <ul>
+            <li><code>amiga_dm_512k.bin</code> with <code>amiga_dm_256k.bin</code></li>
+            <li><code>type=27c400</code> with <code>type=27c200</code></li>
+        </ul>
+        <p>For an A500 rev 5 ("oops") PCB, use these ROM types:</p>
+        <ul>
+            <li>512KB: <code>type=27C400Pin31A17</code></li>
+            <li>256KB: <code>type=27C200Pin31NC</code></li>
+        </ul>
+
+        <hr>
+
+        <h2>Using</h2>
+        <p>Power on the Amiga, then run <code>or-adm</code> on the PC.</p>
+        <p><code>&lt;port&gt;</code> is One ROM's serial port:</p>
+        <ul>
+            <li>Linux: <code>/dev/ttyACM0</code></li>
+            <li>macOS: <code>/dev/cu.usbmodem*</code></li>
+            <li>Windows: a <code>COM</code> port, for example <code>COM3</code></li>
+        </ul>
+        <p><code>--drive</code> selects the Amiga drive:</p>
+        <ul>
+            <li><code>hd0</code>: IDE master hard disk</li>
+            <li><code>hd1</code>: IDE slave hard disk</li>
+            <li><code>df0</code> to <code>df3</code>: floppy drives</li>
+        </ul>
+        <p>Without <code>--drive</code>:</p>
+        <ul>
+            <li>Floppy commands use <code>df0</code></li>
+            <li>Other commands use <code>hd0</code></li>
+        </ul>
+        <p><code>cp</code> and <code>copy-floppy</code> use <code>--from-drive</code> and <code>--to-drive</code>.</p>
+        <p><code>or-adm --help</code> lists all the commands.</p>
+
+        <hr>
+
+        <h3>Test a floppy disk</h3>
+        <p>This tests every track of a floppy disk by writing a pattern to it and checking it, and lists any bad tracks. The test erases the disk. A disk that passes is left formatted and empty.</p>
+        <pre><code>or-adm test-floppy --serial &lt;port&gt; --drive df0</code></pre>
+
+        <hr>
+
+        <h3>List and copy files</h3>
+        <p>An Amiga path starts with a device or volume name, for example <code>DH0:</code>. To display the names on a drive:</p>
+        <pre><code>or-adm info --serial &lt;port&gt; --drive hd0</code></pre>
+        <p>List a directory on the Amiga:</p>
+        <pre><code>or-adm ls --serial &lt;port&gt; --drive hd0 DH0:</code></pre>
+        <p>Copy a file from the Amiga to the PC:</p>
+        <pre><code>or-adm get --serial &lt;port&gt; --drive hd0 DH0:file.txt</code></pre>
+        <p>Copy a file from the PC to the Amiga:</p>
+        <pre><code>or-adm put --serial &lt;port&gt; --drive hd0 file.txt DH0:file.txt</code></pre>
+        <p>To copy a directory with <code>get</code> or <code>put</code>, add <code>-r</code>.</p>
+        <p>For a floppy disk, select the floppy drive and use its name in the path:</p>
+        <pre><code>or-adm ls --serial &lt;port&gt; --drive df0 DF0:</code></pre>
+
+        <hr>
+
+        <h3>Copy files between Amiga drives</h3>
+        <pre><code>or-adm cp --serial &lt;port&gt; --from-drive df0 --to-drive hd0 DF0:file.txt DH0:file.txt</code></pre>
+        <p>To copy a directory, add <code>-r</code>.</p>
+
+        <hr>
+
+        <h3>Copy a floppy disk</h3>
+        <p>This copies a whole floppy disk to another, replacing everything on the second disk.</p>
+        <pre><code>or-adm copy-floppy --serial &lt;port&gt; --from-drive df0 --to-drive df1</code></pre>
+        <p>With one floppy drive, use <code>df0</code> for both. <code>or-adm</code> prompts you to swap disks.</p>
+
+        <hr>
+
+        <h3>Copy floppy disks to and from ADF files</h3>
+        <p>Read the floppy disk in the Amiga into an ADF file on the PC:</p>
+        <pre><code>or-adm read-adf --serial &lt;port&gt; --drive df0 disk.adf</code></pre>
+        <p>Write an ADF file on the PC to the floppy disk in the Amiga, replacing everything on it:</p>
+        <pre><code>or-adm write-adf --serial &lt;port&gt; --drive df0 disk.adf</code></pre>
+
+        <hr>
+
+        <h3>Format a floppy disk</h3>
+        <p>This puts a new, empty volume on a floppy disk, erasing what was there.</p>
+        <pre><code>or-adm format --serial &lt;port&gt; --drive df0</code></pre>
+
+        <hr>
+
+        <h3>Mount a disk</h3>
+        <p>Mounting is for using a whole Amiga disk with an emulator or disk tool on the PC, without the requirement to make an image of it first.</p>
+        <p>This is not required for the commands above.</p>
+        <p>Mounting requires:</p>
+        <ul>
+            <li>Linux: FUSE</li>
+            <li>Windows: WinFsp</li>
+        </ul>
+        <pre><code>or-adm mount --serial &lt;port&gt; --drive hd0 --dir &lt;dir&gt;</code></pre>
+        <p>For a floppy disk, use <code>--drive df0</code>.</p>
+        <p>This creates a file in <code>&lt;dir&gt;</code>, an existing directory on the PC:</p>
+        <ul>
+            <li>Hard disk: <code>disk.hdf</code></li>
+            <li>Floppy disk: <code>disk.adf</code></li>
+        </ul>
+        <p>Open that file with the emulator or disk tool. Changes to it are written directly to the Amiga's disk.</p>
+        <p>The command runs until you press Ctrl-C, which unmounts the disk. Killing it another way can hang a program writing to the disk and can crash macOS.</p>
+
+        <hr>
+
+        <h2 id="downloads">Downloads</h2>
+        <div id="downloads-table">
+            <p>Loading release information...</p>
+        </div>
+        <p>The Windows and macOS versions are digitally signed.</p>
+        <ul>
+            <li>Windows and macOS: unzip and put <code>or-adm</code> in a folder on your PATH</li>
+            <li>Linux: install the .deb, for example <code>sudo dpkg -i or-adm_x.y.z-1_amd64.deb</code></li>
+        </ul>
+
+        <div id="footer"></div>
+        <script src="/js/site/footer.js"></script>
+
+    </div>
+
+</body>
+
+<script data-goatcounter="https://onerom-site.analytics.piers.rocks/count" async src="//onerom-site.analytics.piers.rocks/count.js"></script>
+
+</html>

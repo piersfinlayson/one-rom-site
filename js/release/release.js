@@ -23,6 +23,11 @@
             manifestUrl: 'https://images.onerom.org/cli/releases.json',
             downloadBase: 'https://images.onerom.org/cli',
             imagesBase: '/studio/images',
+        },
+        adm: {
+            manifestUrl: 'https://images.onerom.org/roms/host-control/amiga-disk-manager/releases.json',
+            downloadBase: 'https://github.com/piersfinlayson/rom-bus-control-protocol/releases/download',
+            imagesBase: '/studio/images',
         }
     };
 
