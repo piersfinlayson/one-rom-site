@@ -74,8 +74,14 @@ jobs:
         working-directory: airfrog-v2/rust
         run: cargo build --release -p airfrog-ext
 
+      # Before 0.7.1 the onerom binary was in the onerom-cli crate, and the
+      # Rust cache can restore that install.
       - name: Install the onerom CLI
-        run: cargo install onerom --locked
+        run: |
+          if cargo install --list | grep -q '^onerom-cli '; then
+            cargo uninstall onerom-cli
+          fi
+          cargo install onerom --locked
 
       - name: Install Node.js
         run: airfrog-site/ci/install-node.sh >> "${GITHUB_PATH}"
