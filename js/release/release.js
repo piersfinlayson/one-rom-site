@@ -16,17 +16,14 @@
     const config = {
         studio: {
             manifestUrl: 'https://images.onerom.org/studio/releases.json',
-            downloadBase: 'https://images.onerom.org/studio',
             imagesBase: '/studio/images',
         },
         cli: {
             manifestUrl: 'https://images.onerom.org/cli/releases.json',
-            downloadBase: 'https://images.onerom.org/cli',
             imagesBase: '/studio/images',
         },
         adm: {
             manifestUrl: 'https://images.onerom.org/roms/host-control/amiga-disk-manager/releases.json',
-            downloadBase: 'https://github.com/piersfinlayson/rom-bus-control-protocol/releases/download',
             imagesBase: '/studio/images',
         }
     };
@@ -92,9 +89,13 @@
 
             const platform = release.platforms.find(p => p.target === target);
             if (!platform) continue;
+            if (!platform.url) {
+                console.error(`release.js: ${platform.filename} has no url`);
+                continue;
+            }
 
             const info = targetInfo[target];
-            const url = `${productConfig.downloadBase}/${release.path}/${platform.filename}`;
+            const url = platform.url;
             const shortHash = platform.sha256.substring(0, 8);
 
             if (rows) {
