@@ -151,10 +151,15 @@
         </ul>
         <pre><code>or-adm mount --serial &lt;port&gt; --drive hd0 --dir &lt;dir&gt;</code></pre>
         <p>For a floppy disk, use <code>--drive df0</code>.</p>
-        <p>This creates a file in <code>&lt;dir&gt;</code>, an existing directory on the PC:</p>
+        <p>This creates a file in <code>&lt;dir&gt;</code>:</p>
         <ul>
             <li>Hard disk: <code>disk.hdf</code></li>
             <li>Floppy disk: <code>disk.adf</code></li>
+        </ul>
+        <p><code>&lt;dir&gt;</code> is:</p>
+        <ul>
+            <li>macOS and Linux: an existing directory</li>
+            <li>Windows: a free drive letter, for example <code>X:</code>, or a directory that doesn't exist. The directory is created on mount and removed on unmount.</li>
         </ul>
         <p>Open that file with the emulator or disk tool. Changes to it are written directly to the Amiga's disk.</p>
         <p>The command runs until you press Ctrl-C, which unmounts the disk. Killing it another way can hang a program writing to the disk and can crash macOS.</p>
