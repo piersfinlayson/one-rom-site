@@ -2,6 +2,7 @@
 
 ## 2026-12-30
 
+- Airfrog One ROM extension v0.1.1, with a homepage
 - Airfrog error message when SEL_A and SEL_B aren't reserved
 - Airfrog One ROM tab's message for a One ROM that can't be managed via Airfrog
 - Airfrog One ROM tab no longer displays "Target in use" after Stop or Run

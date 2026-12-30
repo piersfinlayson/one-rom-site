@@ -1,11 +1,12 @@
 {
   "name": "one-rom",
   "display_name": "One ROM",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Displays One ROM's firmware and slots, switches the slot served, and stops and runs One ROM",
   "author": "Piers Finlayson",
   "contact": "https://github.com/piersfinlayson",
   "source": "https://github.com/piersfinlayson/one-rom-site",
+  "homepage": "https://onerom.org/airfrog/extensions/one-rom/",
   "license": "MIT",
   "firmware": ["ONE_ROM"],
   "ui": "https://onerom.org/airfrog/extensions/one-rom/0.1.0/"

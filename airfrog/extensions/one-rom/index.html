@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="/style.css">
+    <link rel="shortcut icon" href="/images/favicon.png" type="image/x-icon" />
+
+    <title>Airfrog One ROM extension</title>
+    <meta name="description" content="Manage One ROM over WiFi with Airfrog.">
+    <link rel="canonical" href="https://onerom.org/airfrog/extensions/one-rom/" />
+
+    <style>
+        table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+        th, td { border-bottom: 1px solid var(--border-color); padding: 0.5rem 0.75rem; text-align: left; vertical-align: top; }
+        p { margin-bottom: 0.75rem; }
+    </style>
+</head>
+
+<body>
+    <div class="app">
+
+        <h1>One ROM</h1>
+        <p>An Airfrog extension for managing One ROM over WiFi.</p>
+
+        <div>
+            <h2 id="requirements">Requirements</h2>
+            <ul>
+                <li>One ROM Fire.</li>
+                <li>One ROM firmware v0.8.2 or later.</li>
+                <li>USB system plugin v0.3.4 or later. It is added by default.</li>
+                <li><code>SEL_A</code> and <code>SEL_B</code> reserved.</li>
+            </ul>
+            <p>Reserve the pins when programming One ROM:</p>
+            <ul>
+                <li><a href="/web/">One ROM Web</a>: select <code>One ROM Builder</code> and check <code>A</code> and <code>B</code> in <code>Reserved Pins</code>.</li>
+                <li>CLI: add <code>--reserve-pin sel_a --reserve-pin sel_b</code> to <code>onerom program</code>.</li>
+            </ul>
+            <p>A reserved pin won't be used to select the slot at boot.</p>
+        </div>
+
+        <div>
+            <h2 id="installation">Installation</h2>
+            <ol>
+                <li>Plug Airfrog onto the One ROM header, with the Airfrog antenna above One ROM's body. See <a href="https://airfrog.org/getting-started/#onerom">Getting started</a>.</li>
+                <li>In the <code>Extensions</code> tab select <code>Install extensions</code>.</li>
+                <li>Select <code>Install</code> for One ROM, then <code>Open</code>. The <code>One ROM</code> tab displays the firmware version, board and slots.</li>
+            </ol>
+        </div>
+
+        <div>
+            <h2 id="controls">Controls</h2>
+            <table>
+                <tr><th>Button</th><th>Description</th></tr>
+                <tr><td><code>Stop</code></td><td>Reboots One ROM into stopped (bootloader) state.</td></tr>
+                <tr><td><code>Run</code></td><td>Reboots One ROM into running (serving) state.</td></tr>
+                <tr><td><code>Refresh</code></td><td>Re-reads the firmware version, board and slots.</td></tr>
+                <tr><td><code>Serve</code></td><td>Switches the slot One ROM serves until it next reboots.</td></tr>
+            </table>
+            <p>The slot can only be switched while One ROM is running, and only to a slot of the same size as the one it booted with.</p>
+        </div>
+
+        <p><a href="https://github.com/piersfinlayson/one-rom-site">Source code</a></p>
+
+        <div id="footer"></div>
+        <script src="/js/site/footer.js"></script>
+
+    </div>
+
+</body>
+
+<script data-goatcounter="https://onerom-site.analytics.piers.rocks/count" async src="//onerom-site.analytics.piers.rocks/count.js"></script>
+
+</html>
