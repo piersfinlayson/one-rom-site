@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-30
+
+- Airfrog error message when SEL_A and SEL_B aren't reserved
+
 ## 2026-12-12
 
 - Amiga disk manager page - u/adm
