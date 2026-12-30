@@ -46,6 +46,9 @@ const WRITE_CHUNK_BYTES = 64 * 1024;
 // responding through Airfrog.
 const ONEROM_NOT_RESPONDING = 'One ROM not responding. Press Stop to restart it in its bootloader.';
 
+// Error when One ROM is running but doesn't support Airfrog.
+const ONEROM_NOT_MANAGEABLE = 'This One ROM cannot be managed via Airfrog. For Airfrog support One ROM must be configured with SEL_A and SEL_B reserved.';
+
 // How long to wait for Airfrog to identify One ROM, after connecting or a
 // reboot. The onerom CLI waits as long.
 const AIRFROG_TARGET_WAIT_MS = 5000;
@@ -91,6 +94,17 @@ function airfrogReached(target) {
         return 'bootRom';
     }
     return null;
+}
+
+/**
+ * Returns the error to display when Airfrog can't connect to One ROM.
+ * @param {Object} target - TargetInfo
+ * @returns {string}
+ */
+function airfrogUnreachedText(target) {
+    const { Firmware } = window.AirfrogModules;
+    const running = target.identified() && target.firmware === Firmware.ONE_ROM && target.running();
+    return running && !airfrogReached(target) ? ONEROM_NOT_MANAGEABLE : ONEROM_NOT_RESPONDING;
 }
 
 let OneRomAirfrogTarget = null;
@@ -356,6 +370,14 @@ class UnifiedProgrammer {
     }
 
     /**
+     * Returns the error to display when isUnreachable() is true.
+     * @returns {string}
+     */
+    unreachedText() {
+        return airfrogUnreachedText(this.airfrog.getTarget());
+    }
+
+    /**
      * Airfrog's TARGET once it has identified One ROM, or the last one where
      * it doesn't within AIRFROG_TARGET_WAIT_MS.
      * @private
@@ -373,7 +395,7 @@ class UnifiedProgrammer {
      */
     _picoboot() {
         if (!this.picobootDevice) {
-            throw new Error(ONEROM_NOT_RESPONDING);
+            throw new Error(this.unreachedText());
         }
         return this.picobootDevice;
     }
@@ -797,6 +819,9 @@ class UnifiedProgrammer {
             // BUSY: another client holds the target, so the reboot wasn't sent
             if ((rebootError?.code ?? rebootError?.cause?.code) === 'BUSY') {
                 throw rebootError;
+            }
+            if (!stopped && airfrogUnreachedText(airfrog.getTarget()) === ONEROM_NOT_MANAGEABLE) {
+                throw Object.assign(new Error(ONEROM_NOT_MANAGEABLE), { notManageable: true });
             }
             throw new Error(stopped
                 ? "One ROM's bootloader didn't respond."

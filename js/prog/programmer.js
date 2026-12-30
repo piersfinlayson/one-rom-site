@@ -333,7 +333,18 @@ async function connectAndRead() {
 // next click be a fresh gesture that can grant the new mode's PID. It only
 // happens once per mode per origin; after that the reattach is silent.
 async function rebootAndRead(stopped) {
-    if (!await dfu.rebootAndReconnect(stopped)) {
+    let reconnected;
+    try {
+        reconnected = await dfu.rebootAndReconnect(stopped);
+    } catch (error) {
+        if (!error.notManageable) {
+            throw error;
+        }
+        // One ROM started but doesn't support Airfrog
+        await displayUnreachable();
+        return;
+    }
+    if (!reconnected) {
         hideDevice();
         alert(stopped
             ? 'One ROM has been stopped, but cannot reconnect automatically.  Press Connect to re-connect manually.'
@@ -402,7 +413,7 @@ dfu.onWifiClose = (error) => {
 // nothing can be read. Stop resets One ROM into its bootloader.
 async function displayUnreachable() {
     showConnection();
-    displayUninterpretableFirmware(`✘ - ${ONEROM_NOT_RESPONDING}`);
+    displayUninterpretableFirmware(`✘ - ${dfu.unreachedText()}`);
     await dfu.disconnect();
     stopButtons.forEach(btn => btn.classList.remove('hidden'));
     runButtons.forEach(btn => btn.classList.add('hidden'));
