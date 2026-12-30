@@ -37,9 +37,8 @@ import { AIRFROG_MANIFEST, AIRFROG_MANIFEST_URL, AIRFROG_SITE, LOCAL, SITE } fro
 
 const ROOT = fileURLToPath(AIRFROG_SITE);
 const ONEROM_SITE = fileURLToPath(SITE);
-const { Cdp } = await import(new URL('tests/js/chrome/harness.mjs', AIRFROG_SITE));
+const { Cdp, startChrome } = await import(new URL('tests/js/chrome/harness.mjs', AIRFROG_SITE));
 const AIRFROG_EXT = process.env.AIRFROG_EXT ?? 'airfrog-ext';
-const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const SHOTS = process.env.SHOTS ?? fileURLToPath(new URL('shots/', import.meta.url));
 const PAGE_PORT = 18770;
 const UI_PORT = 18199;
@@ -128,17 +127,8 @@ for (let i = 0; i < 100; i++) {
     await new Promise(r => setTimeout(r, 100));
 }
 const profile = path.join(tmp, 'chrome');
-const chrome = spawn(CHROME, ['--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0',
-    '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
-let port = null;
-for (let i = 0; i < 100 && !port; i++) {
-    await new Promise(r => setTimeout(r, 100));
-    try {
-        port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n');
-    } catch (e) {
-        // Not written yet
-    }
-}
+const { chrome, port } = await startChrome(profile, ['--headless=new', `--user-data-dir=${profile}`,
+    '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', 'about:blank']);
 const cdp = await Cdp.connect(`ws://127.0.0.1:${port[0]}${port[1]}`);
 fs.mkdirSync(SHOTS, { recursive: true });
 
