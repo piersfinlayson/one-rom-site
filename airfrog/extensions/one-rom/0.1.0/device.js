@@ -19,6 +19,10 @@ const FIRST_READ = 65536;
 const REBOOT_WAIT_MS = 5000;
 const RESET_TIMEOUT_MS = 35000;
 const CLAIM_TIMEOUT_MS = 5000;
+/** How long a read the page starts waits for the target to be free. */
+export const BUSY_WAIT_MS = 5000;
+/** The time between its claims. */
+const BUSY_RETRY_MS = 250;
 
 /** REBOOT2's flags and BOOTSEL's p0, RP2350 datasheet 5.4.8.24. */
 const REBOOT_TYPE_NORMAL = 0x0000;
@@ -64,21 +68,43 @@ function mcuOf(target) {
     return mcuName(target.targetid) === 'RP2040' ? 'RP2040' : 'RP2350';
 }
 
+/** Claims the target, trying again for up to waitMs while another connection holds it. */
+async function claimWhenFree(airfrog, waitMs) {
+    const end = Date.now() + waitMs;
+    for (;;) {
+        try {
+            await airfrog.claim(CLAIM_TIMEOUT_MS);
+            return;
+        } catch (e) {
+            if (e.code !== 'BUSY' || Date.now() >= end) {
+                throw e;
+            }
+        }
+        await new Promise((resolve) => setTimeout(resolve, BUSY_RETRY_MS));
+    }
+}
+
 /**
  * Opens picoflash on One ROM through Airfrog, claiming the target, runs fn
  * and releases the claim.
  * @template T
  * @param {import('./deps.js').Airfrog} airfrog
  * @param {function(Picoboot): Promise<T>} fn
+ * @param {number} [waitMs] - how long to wait for a target in use
  * @returns {Promise<T>}
  */
-export async function withPicoboot(airfrog, fn) {
-    const picoboot = Picoboot.fromTransport(new OneRomTarget(airfrog, mcuOf(airfrog.getTarget())));
-    await picoboot.connect();
+export async function withPicoboot(airfrog, fn, waitMs = 0) {
+    await claimWhenFree(airfrog, waitMs);
     try {
-        return await fn(picoboot);
+        const picoboot = Picoboot.fromTransport(new OneRomTarget(airfrog, mcuOf(airfrog.getTarget())));
+        await picoboot.connect();
+        try {
+            return await fn(picoboot);
+        } finally {
+            await picoboot.disconnect();
+        }
     } finally {
-        await picoboot.disconnect();
+        airfrog.release();
     }
 }
 

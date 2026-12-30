@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import { ONEROM_VERSION, oneRomImage } from './image.mjs';
 
 const { serve, until } = await import(new URL('tests/ui/helpers.mjs', globalThis.AIRFROG_SITE));
-const { RESET, TARGET_CMD, TARGETS, targetPayload } = await import(new URL('tests/ui/fake-airfrog.mjs', globalThis.AIRFROG_SITE));
+const { CLAIM, RESET, TARGET_CMD, TARGETS, targetPayload } = await import(new URL('tests/ui/fake-airfrog.mjs', globalThis.AIRFROG_SITE));
 const { Airfrog, TargetInfo } = await import(new URL('js/airfrog.js', globalThis.AIRFROG_SITE));
 const {
     ONEROM_MAGIC, Status, capsSupport, decodeCaps, outcomeMessage, serveSlot, serveSlotArgs, serveSlotOutcome,
@@ -205,5 +205,23 @@ test('the target in use by an Airfrog extension', async () => {
     const { airfrog } = await connect({ busyHolder: 'watchdog' });
     await assert.rejects(withPicoboot(airfrog, async () => {}),
         { message: 'Target in use by extension "watchdog". Try again later.' });
+    airfrog.close();
+});
+
+test('a read waits for the target to be free', async () => {
+    const { fake, airfrog } = await connect({ busyHolder: 'watchdog' });
+    setTimeout(() => { fake.config.busyHolder = null; }, 600);
+    assert.equal(await withPicoboot(airfrog, async () => 'read', 5000), 'read');
+    await until(() => fake.claimHolder === null);
+    airfrog.close();
+});
+
+test('a read reports the target in use when it stays in use', async () => {
+    const { fake, airfrog } = await connect({ busyHolder: 'watchdog' });
+    const start = Date.now();
+    await assert.rejects(withPicoboot(airfrog, async () => {}, 600),
+        { message: 'Target in use by extension "watchdog". Try again later.' });
+    assert.ok(Date.now() - start >= 600);
+    assert.ok(fake.received.filter(m => m.type === CLAIM).length > 1);
     airfrog.close();
 });

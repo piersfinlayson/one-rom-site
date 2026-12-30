@@ -339,10 +339,11 @@ try {
         === 'One ROM not found.', 'another firmware: One ROM not found. in place of the card');
     await shot(ui, 'other-firmware');
     await ui.eval(`(async () => { window.fake.setTarget({ ...${fakeTargets}.running, services: [[1, 0]] }); return true; })()`);
-    await frameUntil(ui, `/No response over I2C/.test(${msg})`, 5000);
+    await frameUntil(ui, `/cannot be managed via Airfrog/.test(${msg})`, 5000);
     check(await inFrame(ui, `${msg} + '|' + document.querySelector('.card .pill').textContent + '|'
         + document.querySelector('tbody').innerText.trim()`)
-        === 'No response over I2C. Check One ROM.|Running|Not read.',
+        === 'This One ROM cannot be managed via Airfrog. For Airfrog support One ROM must be configured with SEL_A '
+        + 'and SEL_B reserved.|Running|Not read.',
     'One ROM without its USB plugin: the message, Running and Not read.');
     await shot(ui, 'no-usb-plugin');
     await ui.eval(`(async () => { window.fake.setTarget(${fakeTargets}.running); return true; })()`);

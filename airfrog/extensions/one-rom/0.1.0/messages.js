@@ -10,7 +10,7 @@ export const ONE_ROM = {
     IDENTIFYING: 'Identifying',
     /** The tab's content while the target runs other firmware. */
     NOT_FOUND: 'One ROM not found.',
-    NO_RESPONSE: 'No response over I2C. Check One ROM.',
+    NO_RESPONSE: 'This One ROM cannot be managed via Airfrog. For Airfrog support One ROM must be configured with SEL_A and SEL_B reserved.',
     READING: 'Reading One ROM…',
     LIBRARY_MISSING: (url) => `One ROM library missing (${url}). Reload the page.`,
     /** The library's download received nothing in time. */

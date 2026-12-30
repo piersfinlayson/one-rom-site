@@ -3,6 +3,8 @@
 ## 2026-12-30
 
 - Airfrog error message when SEL_A and SEL_B aren't reserved
+- Airfrog One ROM tab's message for a One ROM that can't be managed via Airfrog
+- Airfrog One ROM tab no longer displays "Target in use" after Stop or Run
 
 ## 2026-12-12
 

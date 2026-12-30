@@ -7,7 +7,7 @@
 import { FIRMWARE, Firmware, RUNNING, STOPPED, TARGET_CARD, TargetInfo, VALUES, dom, format } from './deps.js';
 import { ONE_ROM, SLOTS } from './messages.js';
 import { loadLibrary } from './library.js';
-import { oneRomCommand, readDevice, reached, reboot, withPicoboot } from './device.js';
+import { BUSY_WAIT_MS, oneRomCommand, readDevice, reached, reboot, withPicoboot } from './device.js';
 import { capsSupport, getCaps, outcomeMessage, serveSlot } from './picobootx.js';
 
 const { button, card, h, message, prompt, rows, setPill } = dom;
@@ -51,7 +51,7 @@ export class OneRomView {
         this.msg = message();
         this.stopButton = button(ONE_ROM.STOP, () => this.reboot('bootloader'));
         this.runButton = button(ONE_ROM.RUN, () => this.reboot('running'), { class: 'primary' });
-        this.readButton = button(ONE_ROM.REFRESH, () => this.read());
+        this.readButton = button(ONE_ROM.REFRESH, () => this.read(0));
         this.card = card(FIRMWARE[Firmware.ONE_ROM].name, null, this.rows.element, h('h3', {}, SLOTS.TITLE),
             h('table', { class: 'slots' }, this.slots), this.slotNote, this.confirm.element,
             h('div', { class: 'row actions' }, this.stopButton, this.runButton, this.readButton), this.msg);
@@ -135,16 +135,18 @@ export class OneRomView {
         }
     }
 
-    async read() {
+    /** Reads One ROM, waiting up to waitMs for a target in use. */
+    async read(waitMs = BUSY_WAIT_MS) {
         const airfrog = this.airfrog;
-        const running = this.where === 'running';
         const ok = await this.run(ONE_ROM.READING, async () => {
             const onerom = await loadLibrary();
             const result = await withPicoboot(airfrog, async (picoboot) => {
+                // The state can change while waiting for the target.
+                const running = this.where === 'running';
                 const summary = await readDevice(picoboot, running, onerom.parse_firmware);
                 const caps = running ? await getCaps(this.sender(picoboot)) : null;
                 return { summary, caps };
-            });
+            }, waitMs);
             if (airfrog === this.airfrog) {
                 this.summary = result.summary;
                 this.caps = result.caps;
