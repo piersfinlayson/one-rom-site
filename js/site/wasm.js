@@ -4,7 +4,7 @@
 
 import { fetchWithin, importWithin } from './download.js';
 
-export const ONEROM_WASM_URL = 'https://wasm.onerom.org/releases/v0.6.3/pkg/onerom_wasm.js';
+export const ONEROM_WASM_URL = 'https://wasm.onerom.org/releases/v0.6.4/pkg/onerom_wasm.js';
 //export const ONEROM_WASM_URL = 'http://localhost:8000/pkg/onerom_wasm.js';
 
 /**

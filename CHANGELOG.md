@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-31
+
+- WASM v0.6.4
+
 ## 2026-12-30
 
 - Airfrog One ROM extension v0.1.1, with a homepage
