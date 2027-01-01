@@ -1,5 +1,9 @@
 # Changelog
 
+## 2027-01-01
+
+- Identify page displays the header pins of each One ROM Fire board
+
 ## 2026-12-31
 
 - WASM v0.6.4

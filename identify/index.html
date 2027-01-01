@@ -147,6 +147,69 @@
         .facts dt { color: var(--text-secondary); }
         .facts dd { margin: 0; }
 
+        .header-pins {
+            margin-top: 1rem;
+            padding-top: 0.75rem;
+            border-top: 1px solid var(--border-color);
+        }
+
+        .header-pins summary {
+            margin: 0;
+            font-size: 1rem;
+            color: var(--one-rom-gold);
+        }
+
+        .header-pins .scroll {
+            margin-top: 0.75rem;
+            overflow-x: auto;
+        }
+
+        .header-pins .pcb {
+            width: 100%;
+            min-width: 600px;
+            border-radius: 6px;
+            overflow: hidden;
+            cursor: auto;
+        }
+
+        .header-pins svg {
+            position: absolute;
+            inset: 0;
+            font: 700 36px Inter, sans-serif;
+            text-anchor: middle;
+        }
+
+        .header-pins table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.9rem;
+        }
+
+        .header-pins th, .header-pins td {
+            padding: 0.3rem 0.5rem 0.3rem 0;
+            border-bottom: 1px solid var(--border-color);
+            text-align: left;
+        }
+
+        .header-pins :is(th, td):last-child { padding-right: 0; }
+
+        .header-pins th {
+            color: var(--text-secondary);
+            font-weight: 400;
+        }
+
+        .header-pins .role {
+            display: inline-block;
+            margin-right: 0.3rem;
+            padding: 0.05rem 0.5rem;
+            border-radius: 4px;
+            color: var(--bg-color);
+            font-size: 0.8rem;
+            font-weight: 700;
+        }
+
+        .header-pins .low-voltage { color: var(--danger); font-weight: 600; }
+
         #lightbox {
             position: fixed;
             inset: 0;
@@ -250,6 +313,32 @@
               pcbs: [{ image: 'fire-40-a', front: 'Fire 40 Rev A', rear: 'Fire 40 Rev A' }] },
         ];
 
+        // Each PCB's header pins, written by one-rom's hardware/pcb/scripts/render.py.
+        const HEADERS = fetch('/images/boards/headers.json').then(r => r.json());
+
+        // Header pin roles and their colours, in the order the table lists them.
+        const ROLE_COLOURS = [
+            [/^(5v|3v3)$/, '#ff6b6b'],
+            [/^gnd$/, '#c9ced6'],
+            [/^(run|bootsel)$/, '#4aa8ff'],
+            [/^sel_/, '#ffb700'],
+            [/^sw/, '#c58cff'],
+            [/^[xa]\d/, '#3ddc97'],
+            [/^nc$/, '#8a8a94'],
+        ];
+        const ROLE_FUNCTIONS = {
+            '5v': '5V supply',
+            '3v3': '3.3V supply',
+            gnd: 'Ground',
+            run: 'Reset, active low',
+            bootsel: 'Bootloader, hold low at reset',
+            swdio: 'SWD data',
+            swclk: 'SWD clock',
+            x1: 'X pin',
+            x2: 'X pin',
+            nc: 'Not connected',
+        };
+
         const state = { pins: null, usb: 'all' };
 
         // One ROM Web's label: fire-24-usb-b becomes Fire 24 B.
@@ -270,18 +359,67 @@
             });
         }
 
-        function pcbFigure(image, side, caption) {
-            const base = `/images/boards/${image}-${side}`;
-            const fig = document.createElement('figure');
-            fig.innerHTML = `
+        function pcbPicture(image, alt, overlay = '') {
+            const base = `/images/boards/${image}`;
+            return `
                 <div class="pcb">
-                    <img src="${base}.webp" alt="${caption}" loading="lazy">
+                    <img src="${base}.webp" alt="${alt}" loading="lazy">
                     <div class="layer shade" style="-webkit-mask-image:url(${base}-mask.webp);mask-image:url(${base}-mask.webp)"></div>
                     <div class="layer hue" style="-webkit-mask-image:url(${base}-mask.webp);mask-image:url(${base}-mask.webp)"></div>
                     <div class="layer gold" style="-webkit-mask-image:url(${base}-pads.webp);mask-image:url(${base}-pads.webp)"></div>
-                </div>
+                    ${overlay}
+                </div>`;
+        }
+
+        function pcbFigure(image, side, caption) {
+            const fig = document.createElement('figure');
+            fig.innerHTML = `${pcbPicture(`${image}-${side}`, caption)}
                 <figcaption>${side === 'top' ? 'Front' : 'Back'}</figcaption>`;
             return fig;
+        }
+
+        const roleName = role => role === 'nc' ? 'n/c' : role.toUpperCase();
+        const roleOrder = role => ROLE_COLOURS.findIndex(([match]) => match.test(role));
+        const roleColour = role => ROLE_COLOURS[roleOrder(role)][1];
+
+        function roleFunction(role) {
+            if (role.startsWith('sel_')) return `Image select bit ${role.charCodeAt(4) - 97}`;
+            return ROLE_FUNCTIONS[role] ?? 'Address line';
+        }
+
+        // Dims the picture apart from the header pins, and rings and labels each
+        // pin. Pin positions are in mm and the drawing is in hundredths of a mm.
+        function headerOverlay(header) {
+            const pins = header.pins.map(pin => ({ ...pin, x: pin.x * 100, y: pin.y * 100 }));
+            const width = header.width * 100, height = header.height * 100;
+            const holes = pins.map(({ x, y }) => `M${x - 80} ${y}a80 80 0 1 0 160 0a80 80 0 1 0 -160 0Z`);
+            const labels = pins.map(({ x, y, roles }) => `
+                <circle cx="${x}" cy="${y}" r="86" fill="none" stroke="${roleColour(roles[0])}" stroke-width="20"/>
+                ${roles.map((role, i) => {
+                    const name = roleName(role), w = name.length * 24.5 + 24, top = y + 98 + i * 62;
+                    return `<rect x="${x - w / 2}" y="${top}" width="${w}" height="56" rx="10" fill="${roleColour(role)}"/>
+                        <text x="${x}" y="${top + 41}">${name}</text>`;
+                }).join('')}`);
+            return `<svg viewBox="0 0 ${width} ${height}" aria-hidden="true">
+                <path fill-opacity="0.5" fill-rule="evenodd" d="M0 0H${width}V${height}H0Z${holes.join('')}"/>
+                ${labels.join('')}</svg>`;
+        }
+
+        function headerPins(headers, alt) {
+            const rows = new Map(headers.flatMap(h => h.pins).map(pin => [pin.roles.join(), pin]));
+            const sorted = [...rows.values()].sort((a, b) =>
+                roleOrder(a.roles[0]) - roleOrder(b.roles[0]) || a.roles[0].localeCompare(b.roles[0]));
+            return `
+                ${headers.map(h => `<div class="scroll">${pcbPicture(h.image, alt, headerOverlay(h))}</div>`).join('')}
+                <div class="scroll"><table>
+                    <tr><th>Pin</th><th>Function</th><th>GPIO</th><th>Max voltage</th></tr>
+                    ${sorted.map(pin => `<tr>
+                        <td>${pin.roles.map(r => `<span class="role" style="background:${roleColour(r)}">${roleName(r)}</span>`).join('')}</td>
+                        <td>${pin.roles.map(roleFunction).join(', ')}</td>
+                        <td>${pin.gpio ?? '-'}</td>
+                        <td${pin.max_voltage === 3.3 ? ' class="low-voltage"' : ''}>${pin.max_voltage ? `${pin.max_voltage}V` : '-'}</td>
+                    </tr>`).join('')}
+                </table></div>`;
         }
 
         function boardCard(board) {
@@ -296,6 +434,9 @@
             sides.className = 'sides';
             const facts = document.createElement('dl');
             facts.className = 'facts';
+            const header = document.createElement('details');
+            header.className = 'header-pins';
+            header.innerHTML = '<summary>Header pins</summary><div></div>';
 
             function show(pcb) {
                 sides.replaceChildren(pcbFigure(pcb.image, 'top', `${board.name} front`),
@@ -306,6 +447,9 @@
                     <dt>USB</dt><dd>${USB[board.usb]}</dd>
                     <dt>RGB LED</dt><dd>${board.rgb ? 'Yes' : 'No'}</dd>
                     <dt>Parts on back</dt><dd>${board.back ? 'Yes' : 'No'}</dd>`;
+                HEADERS.then(headers => {
+                    header.lastElementChild.innerHTML = headerPins(headers[pcb.image], `${board.name} header`);
+                });
             }
 
             if (board.pcbs.length > 1) {
@@ -330,7 +474,7 @@
             }
 
             body.append(sides, facts);
-            card.appendChild(body);
+            card.append(body, header);
             return card;
         }
 
@@ -405,6 +549,7 @@
             if (linked) {
                 const card = document.getElementById(linked.name);
                 card.classList.add('linked');
+                card.querySelector('details').open = true;
                 card.scrollIntoView();
             }
         }
@@ -414,7 +559,7 @@
 
         const lightbox = document.getElementById('lightbox');
         document.getElementById('boards').addEventListener('click', e => {
-            const pcb = e.target.closest('.pcb');
+            const pcb = e.target.closest('.sides .pcb');
             if (!pcb) return;
             lightbox.replaceChildren(pcb.cloneNode(true));
             lightbox.classList.add('open');
